@@ -448,26 +448,18 @@ def create_m2_of_lid_chevron_widget(
     point_up: bool,
     collection,
 ) -> bpy.types.Object:
-    """Curved chevron arc for upper (down-pointing) or lower (up-pointing) eyelid."""
+    """Compact triangle arrow for upper (up-pointing) or lower (down-pointing) eyelid."""
     hw = float(width) * 0.5
+    h = float(arch)
     sign = 1.0 if point_up else -1.0
-    a = float(arch) * sign
-    segments = 10
-    verts = []
-    edges = []
-    for idx in range(segments + 1):
-        t = (idx / segments) * 2.0 - 1.0
-        verts.append((t * hw, a * (1.0 - t * t), 0.0))
-    for idx in range(segments):
-        edges.append((idx, idx + 1))
-    # Subtle outer rim for thickness
-    base = len(verts)
-    for idx in range(segments + 1):
-        t = (idx / segments) * 2.0 - 1.0
-        verts.append((t * hw, a * (1.0 - t * t) - a * 0.28 * (1.0 - 0.5 * t * t), 0.0))
-    for idx in range(segments):
-        edges.append((base + idx, base + idx + 1))
-    edges.extend([(0, base), (segments, base + segments)])
+    base_y = -h * 0.35 * sign
+    tip_y = h * 0.65 * sign
+    verts = [
+        (-hw, base_y, 0.0),
+        (hw, base_y, 0.0),
+        (0.0, tip_y, 0.0),
+    ]
+    edges = [(0, 1), (1, 2), (2, 0)]
     return _create_wire_object(name, verts, edges, [], collection)
 
 

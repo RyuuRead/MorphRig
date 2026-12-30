@@ -648,15 +648,18 @@ def _verify_embedded_mmr_rig_workflow():
     assert rig_builder.find_board_for_mesh(bpy.context, face_mesh) == rig_arm
     assert bool(rig_arm.get("morphrig_embedded")) is True
 
+    pivot_pb = rig_arm.pose.bones.get("MorphRig_Board_Pivot")
+    assert pivot_pb is not None, "Missing embedded pivot bone MorphRig_Board_Pivot"
+    loc_con = pivot_pb.constraints.get(rig_builder.FOLLOW_HEAD_LOC_CONSTRAINT_NAME)
+    rot_con = pivot_pb.constraints.get(rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
+    assert loc_con is not None and loc_con.type == "COPY_LOCATION" and loc_con.subtarget == "head"
+    assert loc_con.head_tail == 0.0
+    assert rot_con is not None and rot_con.type == "CHILD_OF" and rot_con.subtarget == "head"
+
     for root_name in (rig_builder.EMBEDDED_FACE_ROOT_NAME, rig_builder.EMBEDDED_MOUTH_ROOT_NAME):
         root_bone = rig_arm.data.bones.get(root_name)
         assert root_bone is not None, f"Missing embedded root bone {root_name}"
-        root_pb = rig_arm.pose.bones[root_name]
-        loc_con = root_pb.constraints.get(rig_builder.FOLLOW_HEAD_LOC_CONSTRAINT_NAME)
-        rot_con = root_pb.constraints.get(rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
-        assert loc_con is not None and loc_con.type == "COPY_LOCATION" and loc_con.subtarget == "head"
-        assert loc_con.head_tail == 0.0
-        assert rot_con is not None and rot_con.type == "COPY_ROTATION" and rot_con.subtarget == "head"
+        assert root_bone.parent == pivot_pb.bone, f"{root_name} should be parented to MorphRig_Board_Pivot"
 
     assert not any(b.name.startswith("Track_") for b in rig_arm.data.bones)
     assert not any(o.name.startswith("WGT_Slider_Track_") for o in bpy.data.objects)
@@ -1261,11 +1264,14 @@ def test_follow_head_rotation_slider():
     assert board == rig_arm
     face_root_name = rig_builder.EMBEDDED_FACE_ROOT_NAME
     face_pb = rig_arm.pose.bones[face_root_name]
-    assert rig_arm.data.bones[face_root_name].use_inherit_rotation is False
-    rot_con = face_pb.constraints.get(rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
-    loc_con = face_pb.constraints.get(rig_builder.FOLLOW_HEAD_LOC_CONSTRAINT_NAME)
+    pivot_pb = rig_arm.pose.bones["MorphRig_Board_Pivot"]
+    assert rig_arm.data.bones["MorphRig_Board_Pivot"].use_inherit_rotation is False
+    assert rig_arm.data.bones[face_root_name].parent == pivot_pb.bone
+    assert rig_arm.data.bones[face_root_name].use_inherit_rotation is True
+    rot_con = pivot_pb.constraints.get(rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
+    loc_con = pivot_pb.constraints.get(rig_builder.FOLLOW_HEAD_LOC_CONSTRAINT_NAME)
     assert loc_con is not None and loc_con.type == "COPY_LOCATION" and loc_con.head_tail == 0.0
-    assert rot_con is not None and abs(rot_con.influence - 0.0) < 1e-6
+    assert rot_con is not None and rot_con.type == "CHILD_OF" and abs(rot_con.influence - 0.0) < 1e-6
 
     bpy.context.view_layer.update()
     rest_rot = face_pb.matrix.to_quaternion().copy()
@@ -1441,10 +1447,12 @@ def test_board_mode_2_onface_and_joystick():
 
     # On-face root is directly parented to head bone for exact pivot orbit even when side board follow_head_rotation=0.0
     head_pb = rig_arm.pose.bones["head"]
+    joy_pivot_pb = rig_arm.pose.bones["MorphRig_Joystick_Pivot"]
     joy_root_pb = rig_arm.pose.bones[rig_builder.EMBEDDED_JOYSTICK_ROOT_NAME]
     of_root_pb = rig_arm.pose.bones[rig_builder.EMBEDDED_ONFACE_ROOT_NAME]
-    joy_rot_con = joy_root_pb.constraints.get(rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
-    assert joy_rot_con is not None and abs(joy_rot_con.influence - 0.0) < 1e-6
+    joy_rot_con = joy_pivot_pb.constraints.get(rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
+    assert joy_rot_con is not None and joy_rot_con.type == "CHILD_OF" and abs(joy_rot_con.influence - 0.0) < 1e-6
+    assert joy_root_pb.parent == joy_pivot_pb
     assert of_root_pb.parent == head_pb, "Embedded on-face root MUST be directly parented to head bone"
     assert of_root_pb.bone.hide is True, "Embedded on-face root stick bone should be hidden"
     assert rig_arm.data.bones["MorphRig_OF_Mouth_Center"].hide is False, "Child on-face bones must stay visible"
@@ -1702,15 +1710,105 @@ def test_board_mode_2_onface_and_joystick():
     assert abs(so_angle - 35.0) < 1.0, f"Standalone Mode2 on-face rig MUST follow head rotation (35 deg), got {so_angle:.2f}"
     assert so_orbit_err < 1e-4, f"Standalone Mode2 on-face root MUST orbit rigidly around head pivot, err={so_orbit_err:.6f}"
 
-    # set_follow_head_rotation updates joystick root inside the unified armature
+    # set_follow_head_rotation updates joystick pivot inside the unified armature
+    sj_pivot_pb = s_board.pose.bones["MorphRig_Joystick_Pivot"]
     assert rig_builder.set_follow_head_rotation(s_board, 0.5) == 1
-    assert abs(sj_root_pb.constraints[rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME].influence - 0.5) < 1e-6
+    assert abs(sj_pivot_pb.constraints[rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME].influence - 0.5) < 1e-6
 
     rig_builder.remove_boards_for_mesh(bpy.context, face_mesh)
     assert not rig_builder.find_all_boards()
     assert not [o for o in bpy.data.objects if o.name.startswith("WGT_MorphRig_M2_")]
     assert not [c for c in bpy.data.collections if c.name.startswith(widget_factory.WIDGET_COLLECTION_PREFIX)]
     print("[Stage 11] PASS: Board Mode 2 (embedded & unified standalone), on-face locked to head, cheeks, drivers, KuchiSync, non-collision & clean removal")
+
+
+def test_rotated_armature_pivot_and_overflow_alignment():
+    import math
+    from mathutils import Euler
+    from morphrig import rig_builder
+
+    objs = _build_two_armature_mmr_rig()
+    rig_arm = next(o for o in objs if o.type == "ARMATURE" and o.name.startswith("RIG-"))
+    face_mesh = next(o for o in objs if o.type == "MESH")
+    rig_arm.rotation_mode = "XYZ"
+    rig_arm.rotation_euler = Euler((0.0, 0.0, math.radians(45.0)), "XYZ")
+    bpy.context.view_layer.update()
+
+    # Embedded Mode 2 on rotated armature
+    board = rig_builder.build_facial_board(
+        bpy.context,
+        face_mesh,
+        follow_head_bone=True,
+        follow_head_rotation=1.0,
+        merge_into_mmr_rig=True,
+        board_mode="MODE_2",
+    )
+    assert board == rig_arm
+    joy_root_pb = rig_arm.pose.bones[rig_builder.EMBEDDED_JOYSTICK_ROOT_NAME]
+    joy_pivot_pb = rig_arm.pose.bones["MorphRig_Joystick_Pivot"]
+    head_pb = rig_arm.pose.bones["head"]
+    assert joy_root_pb.parent == joy_pivot_pb
+    assert joy_pivot_pb.constraints[rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME].type == "CHILD_OF"
+
+    # Overflow sliders must sit aligned with the main board (not dropped by head_pivot Z)
+    overflow_pbs = [pb for pb in rig_arm.pose.bones if pb.name.startswith("MorphRig_Sld_Extra_")]
+    assert overflow_pbs, "Expected overflow slider bones for realistic shape key set"
+    joy_z = joy_root_pb.matrix.translation.z
+    for opb in overflow_pbs:
+        assert abs(opb.matrix.translation.z - joy_z) < 0.8, (
+            f"Overflow slider {opb.name} misaligned vertically: {opb.matrix.translation.z:.3f} vs root {joy_z:.3f}"
+        )
+
+    bpy.context.view_layer.update()
+    rest_head_world = (rig_arm.matrix_world @ head_pb.matrix).copy()
+    rest_joy_world = (rig_arm.matrix_world @ joy_root_pb.matrix).copy()
+    head_pb.rotation_mode = "XYZ"
+    head_pb.rotation_euler = Euler((0.0, 0.0, math.radians(60.0)), "XYZ")
+    bpy.context.view_layer.update()
+    cur_head_world = rig_arm.matrix_world @ head_pb.matrix
+    cur_joy_world = rig_arm.matrix_world @ joy_root_pb.matrix
+    head_delta_q = cur_head_world.to_quaternion() @ rest_head_world.to_quaternion().inverted()
+    expected_joy_pos = cur_head_world.translation + (
+        head_delta_q @ (rest_joy_world.translation - rest_head_world.translation)
+    )
+    orbit_err = (cur_joy_world.translation - expected_joy_pos).length
+    assert orbit_err < 1e-3, f"Embedded board failed to orbit rotated head cleanly: err={orbit_err:.5f}"
+
+    # Standalone Mode 2 on rotated armature
+    head_pb.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
+    rig_builder.remove_facial_board(bpy.context, rig_arm)
+    bpy.context.view_layer.update()
+
+    s_board = rig_builder.build_facial_board(
+        bpy.context,
+        face_mesh,
+        follow_head_bone=True,
+        follow_head_rotation=1.0,
+        merge_into_mmr_rig=False,
+        board_mode="MODE_2",
+    )
+    sj_root_pb = s_board.pose.bones["MorphRig_Joystick_Root"]
+    s_overflow_pbs = [pb for pb in s_board.pose.bones if pb.name.startswith("MorphRig_Sld_Extra_")]
+    assert s_overflow_pbs
+    s_joy_z = sj_root_pb.matrix.translation.z
+    for opb in s_overflow_pbs:
+        assert abs(opb.matrix.translation.z - s_joy_z) < 0.8, (
+            f"Standalone overflow slider {opb.name} misaligned vertically: {opb.matrix.translation.z:.3f} vs root {s_joy_z:.3f}"
+        )
+    bpy.context.view_layer.update()
+    s_rest_head = (rig_arm.matrix_world @ head_pb.matrix).copy()
+    s_rest_joy = (s_board.matrix_world @ sj_root_pb.matrix).copy()
+    head_pb.rotation_euler = Euler((0.0, 0.0, math.radians(60.0)), "XYZ")
+    bpy.context.view_layer.update()
+    s_cur_head = rig_arm.matrix_world @ head_pb.matrix
+    s_cur_joy = s_board.matrix_world @ sj_root_pb.matrix
+    s_delta_q = s_cur_head.to_quaternion() @ s_rest_head.to_quaternion().inverted()
+    s_expected_pos = s_cur_head.translation + (s_delta_q @ (s_rest_joy.translation - s_rest_head.translation))
+    s_orbit_err = (s_cur_joy.translation - s_expected_pos).length
+    assert s_orbit_err < 1e-3, f"Standalone board failed to orbit rotated head cleanly: err={s_orbit_err:.5f}"
+
+    rig_builder.remove_boards_for_mesh(bpy.context, face_mesh)
+    print("[Stage 12] PASS: rotated armature 2-bone pivot orbit & overflow bank alignment")
 
 
 def run_all():
@@ -1725,8 +1823,9 @@ def run_all():
     test_auto_merge_when_mmr_generated_after_morphrig()
     test_follow_head_rotation_slider()
     test_board_mode_2_onface_and_joystick()
+    test_rotated_armature_pivot_and_overflow_alignment()
     _reset_scene()
-    print("ALL 11 MORPHRIG TEST STAGES PASSED")
+    print("ALL 12 MORPHRIG TEST STAGES PASSED")
 
 
 if __name__ == "__main__":

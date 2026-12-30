@@ -489,27 +489,42 @@ def _apply_follow_head_rotation_constraint(
         if existing is not None:
             constraints.remove(existing)
 
-    # COPY_LOCATION at head_tail=0.0 follows the head pivot translation without
-    # tail swing when the head rotates; COPY_ROTATION (LOCAL -> LOCAL_WITH_PARENT)
-    # blends only the head pose rotation delta without rest-axis or scale drift.
+    # CHILD_OF rotation-only MUST precede COPY_LOCATION so the pivot location
+    # stays pinned exactly to the head origin even on non-1.0 scaled armatures.
+    rot_con = constraints.new("CHILD_OF")
+    rot_con.name = FOLLOW_HEAD_ROT_CONSTRAINT_NAME
+    rot_con.target = target_arm
+    rot_con.subtarget = head_bone_name
+    rot_con.use_location_x = False
+    rot_con.use_location_y = False
+    rot_con.use_location_z = False
+    rot_con.use_rotation_x = True
+    rot_con.use_rotation_y = True
+    rot_con.use_rotation_z = True
+    rot_con.use_scale_x = True
+    rot_con.use_scale_y = True
+    rot_con.use_scale_z = True
+    owner_arm = pose_bone.id_data
+    head_bone_data = target_arm.data.bones.get(head_bone_name)
+    if owner_arm is not None and head_bone_data is not None:
+        target_in_owner = (
+            owner_arm.matrix_world.inverted_safe()
+            @ target_arm.matrix_world
+            @ head_bone_data.matrix_local
+        )
+        rot_con.inverse_matrix = target_in_owner.inverted_safe()
+    rot_con.influence = _clamp_influence(rotation_influence)
+
+    # COPY_LOCATION at head_tail=0.0 snaps the pivot bone to the head origin in WORLD space.
     loc_con = constraints.new("COPY_LOCATION")
     loc_con.name = FOLLOW_HEAD_LOC_CONSTRAINT_NAME
     loc_con.target = target_arm
     loc_con.subtarget = head_bone_name
     loc_con.head_tail = 0.0
-    loc_con.use_offset = True
-    loc_con.target_space = "POSE"
-    loc_con.owner_space = "POSE"
+    loc_con.use_offset = False
+    loc_con.target_space = "WORLD"
+    loc_con.owner_space = "WORLD"
     loc_con.influence = 1.0
-
-    rot_con = constraints.new("COPY_ROTATION")
-    rot_con.name = FOLLOW_HEAD_ROT_CONSTRAINT_NAME
-    rot_con.target = target_arm
-    rot_con.subtarget = head_bone_name
-    rot_con.mix_mode = "AFTER"
-    rot_con.target_space = "LOCAL"
-    rot_con.owner_space = "LOCAL_WITH_PARENT"
-    rot_con.influence = _clamp_influence(rotation_influence)
 
 
 def _parent_to_bone_keep_world(
@@ -572,6 +587,7 @@ def _configure_constrained_pose_bone(
     pose_bone.lock_rotation = (True, True, True)
     pose_bone.lock_scale = (True, True, True)
     pose_bone.custom_shape = custom_shape
+    compat.set_custom_shape_wire_width(pose_bone, 2.0)
     pose_bone.use_custom_shape_bone_size = False
 
     limit = pose_bone.constraints.new("LIMIT_LOCATION")
@@ -853,6 +869,7 @@ def _populate_board(
 
     root_pb = board.pose.bones[BOARD_ROOT_NAME]
     root_pb.custom_shape = frame_wgt
+    compat.set_custom_shape_wire_width(root_pb, 2.0)
     root_pb.use_custom_shape_bone_size = False
     _assign_visible_collection(
         arm_data, root_pb, BOARD_COLLECTION, compat.ROW_COLOR_PALETTES["Board"]
@@ -1014,6 +1031,7 @@ def _populate_mouth_joystick_board(
 
     root_pb = board.pose.bones[BOARD_ROOT_NAME]
     root_pb.custom_shape = frame_wgt
+    compat.set_custom_shape_wire_width(root_pb, 2.0)
     root_pb.use_custom_shape_bone_size = False
     _assign_visible_collection(
         arm_data, root_pb, BOARD_COLLECTION, compat.ROW_COLOR_PALETTES["Board"]
@@ -1202,6 +1220,7 @@ def _build_embedded_mmr_rig(
     embed_arm["morphrig_owned_collections"] = json.dumps(owned_collections, ensure_ascii=False)
     embed_arm["morphrig_labels_objects"] = json.dumps(label_obj_names, ensure_ascii=False)
 
+    board_pivot_name = ""
     face_root_name = ""
     mouth_root_name = ""
     bone_a_name = ""
@@ -1214,20 +1233,32 @@ def _build_embedded_mmr_rig(
             with _edit_armature_context(context, embed_arm) as edit_bones:
                 used_names = set(edit_bones.keys())
                 head_eb = edit_bones.get(head_bone_name) if (follow_head_bone and head_bone_name) else None
-                head_pivot_offset = head_eb.head.copy() if head_eb is not None else Vector((0.0, 0.0, 0.0))
+                board_pivot_eb = None
+                if head_eb is not None and (has_face or has_mouth):
+                    board_pivot_name = _unique_name("MorphRig_Board_Pivot", used_names)
+                    board_pivot_eb = edit_bones.new(board_pivot_name)
+                    board_pivot_eb.head = head_eb.head.copy()
+                    board_pivot_eb.tail = head_eb.head.copy() + (0.04 * local_face_scale) * axis_z
+                    board_pivot_eb.align_roll(axis_front)
+                    board_pivot_eb.parent = None
+                    board_pivot_eb.use_connect = False
+                    board_pivot_eb.use_deform = False
+                    board_pivot_eb.use_inherit_rotation = False
+                    root_bones.append(board_pivot_name)
+                    owned_bones.append(board_pivot_name)
 
                 if has_face:
-                    adj_face_origin = face_origin_local - head_pivot_offset
+                    adj_face_origin = face_origin_local
                     face_root_name = _unique_name(EMBEDDED_FACE_ROOT_NAME, used_names)
                     face_root = edit_bones.new(face_root_name)
                     face_root.head = adj_face_origin
                     face_root.tail = adj_face_origin + (0.05 * local_face_scale) * axis_z
                     face_root.align_roll(axis_front)
                     face_root.use_deform = False
-                    if head_eb is not None:
-                        face_root.parent = None
+                    if board_pivot_eb is not None:
+                        face_root.parent = board_pivot_eb
                         face_root.use_connect = False
-                        face_root.use_inherit_rotation = False
+                        face_root.use_inherit_rotation = True
                     root_bones.append(face_root_name)
                     owned_bones.append(face_root_name)
 
@@ -1248,17 +1279,17 @@ def _build_embedded_mmr_rig(
                         owned_bones.append(fader_name)
 
                 if has_mouth:
-                    adj_mouth_origin = mouth_origin_local - head_pivot_offset
+                    adj_mouth_origin = mouth_origin_local
                     mouth_root_name = _unique_name(EMBEDDED_MOUTH_ROOT_NAME, used_names)
                     mouth_root = edit_bones.new(mouth_root_name)
                     mouth_root.head = adj_mouth_origin
                     mouth_root.tail = adj_mouth_origin + (0.05 * local_mouth_scale) * axis_z
                     mouth_root.align_roll(axis_front)
                     mouth_root.use_deform = False
-                    if head_eb is not None:
-                        mouth_root.parent = None
+                    if board_pivot_eb is not None:
+                        mouth_root.parent = board_pivot_eb
                         mouth_root.use_connect = False
-                        mouth_root.use_inherit_rotation = False
+                        mouth_root.use_inherit_rotation = True
                     root_bones.append(mouth_root_name)
                     owned_bones.append(mouth_root_name)
 
@@ -1293,6 +1324,24 @@ def _build_embedded_mmr_rig(
         driver_bindings = []
         vowel_entries = []
 
+        if board_pivot_name and follow_head_bone and head_bone_name and arm_data.bones.get(head_bone_name) is not None:
+            board_pivot_pb = embed_arm.pose.bones[board_pivot_name]
+            board_pivot_pb.bone.hide_select = True
+            board_pivot_pb.bone.hide = True
+            _apply_follow_head_rotation_constraint(
+                board_pivot_pb,
+                embed_arm,
+                head_bone_name,
+                rotation_influence=follow_head_rotation,
+            )
+            _assign_visible_collection(
+                arm_data,
+                board_pivot_pb,
+                board_coll_name,
+                compat.ROW_COLOR_PALETTES["Board"],
+                owned_collections,
+            )
+
         if has_face:
             track_rects = [
                 (p.x, p.z, face_layout.track_height, 0.0048 * local_face_scale)
@@ -1314,14 +1363,8 @@ def _build_embedded_mmr_rig(
 
             face_root_pb = embed_arm.pose.bones[face_root_name]
             face_root_pb.custom_shape = face_frame_wgt
+            compat.set_custom_shape_wire_width(face_root_pb, 2.0)
             face_root_pb.use_custom_shape_bone_size = False
-            if follow_head_bone and head_bone_name and arm_data.bones.get(head_bone_name) is not None:
-                _apply_follow_head_rotation_constraint(
-                    face_root_pb,
-                    embed_arm,
-                    head_bone_name,
-                    rotation_influence=follow_head_rotation,
-                )
             _assign_visible_collection(
                 arm_data,
                 face_root_pb,
@@ -1378,14 +1421,8 @@ def _build_embedded_mmr_rig(
 
             mouth_root_pb = embed_arm.pose.bones[mouth_root_name]
             mouth_root_pb.custom_shape = mouth_frame_wgt
+            compat.set_custom_shape_wire_width(mouth_root_pb, 2.0)
             mouth_root_pb.use_custom_shape_bone_size = False
-            if follow_head_bone and head_bone_name and arm_data.bones.get(head_bone_name) is not None:
-                _apply_follow_head_rotation_constraint(
-                    mouth_root_pb,
-                    embed_arm,
-                    head_bone_name,
-                    rotation_influence=follow_head_rotation,
-                )
             _assign_visible_collection(
                 arm_data,
                 mouth_root_pb,
@@ -1676,8 +1713,8 @@ def _mode2_create_widgets(
         "of_brow_frame": widget_factory.create_m2_of_brow_frame_widget(f"{prefix}OFBrowFrame", 0.046 * fs, 0.015 * fs, widget_coll),
         "of_arrow_box": widget_factory.create_m2_of_arrow_box_widget(f"{prefix}OFArrowBox", 0.0095 * fs, widget_coll),
         "of_circle_cross": widget_factory.create_m2_of_circle_cross_widget(f"{prefix}OFCircleCross", 0.0052 * fs, widget_coll),
-        "of_lid_upper": widget_factory.create_m2_of_lid_chevron_widget(f"{prefix}OFLidUpper", 0.036 * fs, 0.0085 * fs, False, widget_coll),
-        "of_lid_lower": widget_factory.create_m2_of_lid_chevron_widget(f"{prefix}OFLidLower", 0.036 * fs, 0.0070 * fs, True, widget_coll),
+        "of_lid_upper": widget_factory.create_m2_of_lid_chevron_widget(f"{prefix}OFLidUpper", 0.011 * fs, 0.0065 * fs, True, widget_coll),
+        "of_lid_lower": widget_factory.create_m2_of_lid_chevron_widget(f"{prefix}OFLidLower", 0.011 * fs, 0.0065 * fs, False, widget_coll),
         "of_center_pill": widget_factory.create_m2_of_pill_widget(f"{prefix}OFCenterPill", 0.024 * fs, 0.007 * fs, widget_coll),
         "of_preset_pill": widget_factory.create_m2_of_pill_widget(f"{prefix}OFPresetPill", 0.022 * fs, 0.008 * fs, widget_coll),
         "of_mouth_rect": widget_factory.create_m2_of_mouth_rect_widget(f"{prefix}OFMouthRect", 0.019 * fs, 0.010 * fs, widget_coll),
@@ -1883,7 +1920,7 @@ def _detect_mode2_face_landmarks(
 
     # Eyelid upper/lower chevrons (NO eye goggle/rings — MMR handles eye look-at)
     # Push slightly further forward in -Y so red lid arcs stay crisp over lashes.
-    lid_off_z = inter_eye_dist * 0.14
+    lid_off_z = inter_eye_dist * 0.19
     lid_front_pad = max(0.012, inter_eye_dist * 0.16)
     lid_upper_r_w = Vector((eye_r_w.x, eye_r_w.y - lid_front_pad, eye_r_w.z + lid_off_z))
     lid_lower_r_w = Vector((eye_r_w.x, eye_r_w.y - lid_front_pad, eye_r_w.z - lid_off_z))
@@ -2384,11 +2421,11 @@ def _build_mode2_embedded(
     label_objs = []
     joy_len = 0.03 * local_scale
 
+    joy_pivot_name = ""
     try:
         with _edit_armature_context(context, embed_arm) as edit_bones:
             used_names = set(edit_bones.keys())
             head_eb = edit_bones.get(head_bone_name) if (follow_head_bone and head_bone_name) else None
-            head_pivot_offset = head_eb.head.copy() if head_eb is not None else Vector((0.0, 0.0, 0.0))
 
             def _add_bone(raw_name, pos_vec, parent_eb, tail_vec=None):
                 bname = _unique_name(raw_name, used_names)
@@ -2405,15 +2442,27 @@ def _build_mode2_embedded(
             def _local_pt(origin, x, z):
                 return origin + (x * local_scale) * axis_x + (z * local_scale) * axis_z
 
-            # Side Joystick Board Root (follows head_bone with blendable rotation)
-            adj_joy_origin = joy_origin_local - head_pivot_offset
+            # 2-Bone Pivot: hidden MorphRig_Joystick_Pivot sits at head origin and orbits
+            # the unshifted MorphRig_Joystick_Root (and overflow bank) cleanly around the head.
+            joy_pivot_eb = None
+            if head_eb is not None:
+                joy_pivot_name, joy_pivot_eb = _add_bone(
+                    "MorphRig_Joystick_Pivot",
+                    head_eb.head.copy(),
+                    None,
+                    head_eb.head.copy() + (0.04 * local_scale) * axis_z,
+                )
+                joy_pivot_eb.use_inherit_rotation = False
+                root_bones.append(joy_pivot_name)
+
+            adj_joy_origin = joy_origin_local
             joy_root_name, joy_root = _add_bone(
                 EMBEDDED_JOYSTICK_ROOT_NAME,
                 adj_joy_origin,
-                None,
+                joy_pivot_eb,
                 adj_joy_origin + (0.05 * local_scale) * axis_z,
             )
-            joy_root.use_inherit_rotation = False
+            joy_root.use_inherit_rotation = joy_pivot_eb is not None
             root_bones.append(joy_root_name)
 
             # Frame guides
@@ -2489,11 +2538,16 @@ def _build_mode2_embedded(
         pose_bones = embed_arm.pose.bones
 
         # Configure roots
+        if joy_pivot_name and follow_head_bone and head_bone_name and pose_bones.get(head_bone_name) is not None:
+            joy_pivot_pb = pose_bones[joy_pivot_name]
+            joy_pivot_pb.bone.hide_select = True
+            joy_pivot_pb.bone.hide = True
+            _assign_visible_collection(embed_arm.data, joy_pivot_pb, M2_BOARD_COLLECTION, "DEFAULT", owned_collections)
+            _apply_follow_head_rotation_constraint(joy_pivot_pb, embed_arm, head_bone_name, follow_head_rotation)
+
         joy_root_pb = pose_bones[joy_root_name]
         joy_root_pb.bone.hide_select = False
         _assign_visible_collection(embed_arm.data, joy_root_pb, M2_BOARD_COLLECTION, "THEME09", owned_collections)
-        if follow_head_bone and head_bone_name and pose_bones.get(head_bone_name) is not None:
-            _apply_follow_head_rotation_constraint(joy_root_pb, embed_arm, head_bone_name, follow_head_rotation)
 
         of_root_pb = pose_bones[of_root_name]
         of_root_pb.bone.hide_select = True
@@ -2513,6 +2567,7 @@ def _build_mode2_embedded(
         for key, bname in frame_names.items():
             pb = pose_bones[bname]
             pb.custom_shape = frame_widget_map[key]
+            compat.set_custom_shape_wire_width(pb, 2.0)
             pb.use_custom_shape_bone_size = False
             pb.lock_location = (True, True, True)
             pb.lock_rotation = (True, True, True)
@@ -2600,11 +2655,7 @@ def _build_mode2_embedded(
             with _edit_armature_context(context, embed_arm) as edit_bones:
                 used_names = set(edit_bones.keys())
                 joy_root_eb = edit_bones.get(joy_root_name)
-                adj_joy_origin = joy_origin_local - (
-                    edit_bones[head_bone_name].head.copy()
-                    if (follow_head_bone and head_bone_name and head_bone_name in edit_bones)
-                    else Vector((0.0, 0.0, 0.0))
-                )
+                adj_joy_origin = joy_origin_local
                 for item in overflow_items:
                     pt = adj_joy_origin + (item["x"] * local_scale) * axis_x + (item["y"] * local_scale) * axis_z
                     fname = _unique_name(item["frame_name"], used_names)
@@ -2634,6 +2685,7 @@ def _build_mode2_embedded(
             for item in overflow_items:
                 fpb = pose_bones[item["actual_frame"]]
                 fpb.custom_shape = widgets["overflow_track"]
+                compat.set_custom_shape_wire_width(fpb, 2.0)
                 fpb.use_custom_shape_bone_size = False
                 fpb.lock_location = (True, True, True)
                 fpb.lock_rotation = (True, True, True)
@@ -2684,6 +2736,7 @@ def _build_mode2_embedded(
         widgets["outer_board_frame"] = frame_widget
         joy_root_pb = embed_arm.pose.bones[joy_root_name]
         joy_root_pb.custom_shape = frame_widget
+        compat.set_custom_shape_wire_width(joy_root_pb, 2.0)
         joy_root_pb.use_custom_shape_bone_size = False
         joy_root_pb.bone.hide_select = False
         compat.set_pose_bone_color(joy_root_pb, compat.ROW_COLOR_PALETTES["Board"])
@@ -2800,8 +2853,9 @@ def _build_mode2_standalone(
     label_objs = []
     joy_len = 0.03 * m["scale"]
 
+    joy_pivot_name = ""
     try:
-        joy_origin = joy_location - (head_pivot_world if (follow_head_bone and has_head) else Vector((0.0, 0.0, 0.0)))
+        joy_origin = joy_location.copy()
         of_origin = of_pos["origin"].copy()
 
         # 1. Populate unified armature (joystick board + on-face overlay)
@@ -2830,7 +2884,20 @@ def _build_mode2_standalone(
                 eb.use_deform = False
                 return bname, eb
 
-            root_name, root_eb = _add_jbone("MorphRig_Joystick_Root", 0.0, 0.0, None, 0.05 * m["scale"])
+            joy_pivot_eb = None
+            if follow_head_bone and has_head:
+                joy_pivot_name = _unique_name("MorphRig_Joystick_Pivot", used)
+                joy_pivot_eb = edit_bones.new(joy_pivot_name)
+                joy_pivot_eb.head = head_pivot_world.copy()
+                joy_pivot_eb.tail = head_pivot_world.copy() + Vector((0.0, 0.0, 0.04 * m["scale"]))
+                joy_pivot_eb.align_roll(Vector((0.0, -1.0, 0.0)))
+                joy_pivot_eb.parent = None
+                joy_pivot_eb.use_connect = False
+                joy_pivot_eb.use_deform = False
+                joy_pivot_eb.use_inherit_rotation = False
+
+            root_name, root_eb = _add_jbone("MorphRig_Joystick_Root", 0.0, 0.0, joy_pivot_eb, 0.05 * m["scale"])
+            root_eb.use_inherit_rotation = joy_pivot_eb is not None
             frame_names["eyebrows"], _ = _add_jbone("MorphRig_Frame_Eyebrows", *m["brow_pos"], root_eb)
             frame_names["eyes"], _ = _add_jbone("MorphRig_Frame_Eyes", *m["eye_pos"], root_eb)
             frame_names["mouth"], _ = _add_jbone("MorphRig_Frame_Mouth", *m["mouth_pos"], root_eb)
@@ -2891,6 +2958,7 @@ def _build_mode2_standalone(
         for key, bname in frame_names.items():
             pb = board.pose.bones[bname]
             pb.custom_shape = frame_widget_map[key]
+            compat.set_custom_shape_wire_width(pb, 2.0)
             pb.use_custom_shape_bone_size = False
             pb.lock_location = (True, True, True)
             pb.lock_rotation = (True, True, True)
@@ -2970,12 +3038,12 @@ def _build_mode2_standalone(
             con_of.inverse_matrix = head_rest_world.inverted_safe()
             con_of.influence = 1.0
 
-            if follow_head_bone:
-                _apply_follow_head_rotation_constraint(pb_root, mmr_arm, head_name, follow_head_rotation)
-                loc_con = pb_root.constraints.get(FOLLOW_HEAD_LOC_CONSTRAINT_NAME)
-                if loc_con is not None:
-                    loc_con.target_space = "WORLD"
-                    loc_con.owner_space = "WORLD"
+            if follow_head_bone and joy_pivot_name:
+                joy_pivot_pb = board.pose.bones[joy_pivot_name]
+                joy_pivot_pb.bone.hide_select = True
+                joy_pivot_pb.bone.hide = True
+                compat.assign_bone_to_collection(board.data, joy_pivot_pb, M2_BOARD_COLLECTION, "DEFAULT")
+                _apply_follow_head_rotation_constraint(joy_pivot_pb, mmr_arm, head_name, follow_head_rotation)
 
         _set_object_mode(context, board, "OBJECT")
 
@@ -3027,6 +3095,7 @@ def _build_mode2_standalone(
             for item in overflow_items:
                 fpb = board.pose.bones[item["actual_frame"]]
                 fpb.custom_shape = widgets["overflow_track"]
+                compat.set_custom_shape_wire_width(fpb, 2.0)
                 fpb.use_custom_shape_bone_size = False
                 fpb.lock_location = (True, True, True)
                 fpb.lock_rotation = (True, True, True)
@@ -3072,6 +3141,7 @@ def _build_mode2_standalone(
         widgets["outer_board_frame"] = frame_widget
         pb_root = board.pose.bones[root_name]
         pb_root.custom_shape = frame_widget
+        compat.set_custom_shape_wire_width(pb_root, 2.0)
         pb_root.use_custom_shape_bone_size = False
         pb_root.bone.hide_select = False
         compat.set_pose_bone_color(pb_root, compat.ROW_COLOR_PALETTES["Board"])
@@ -3103,7 +3173,10 @@ def _build_mode2_standalone(
         )
         board["morphrig_build_options"] = json.dumps(build_options, ensure_ascii=False)
         board["morphrig_follow_head_rotation"] = _clamp_influence(follow_head_rotation)
-        board["morphrig_root_bones"] = json.dumps([root_name, of_root_name], ensure_ascii=False)
+        root_list = [root_name, of_root_name]
+        if joy_pivot_name:
+            root_list.insert(0, joy_pivot_name)
+        board["morphrig_root_bones"] = json.dumps(root_list, ensure_ascii=False)
         board["morphrig_kuchisync_passthrough"] = False
 
         return board
@@ -3404,6 +3477,7 @@ def merge_standalone_boards_into_mmr(context, target_mesh=None) -> list:
 
 
 _m2_sync_cache: dict = {}
+_m2_bindings_cache: dict[tuple[str, str], list] = {}
 _syncing_mode2 = False
 _AXIS_TO_INDEX = {"LOC_X": 0, "LOC_Y": 1, "LOC_Z": 2}
 
@@ -3411,10 +3485,14 @@ _AXIS_TO_INDEX = {"LOC_X": 0, "LOC_Y": 1, "LOC_Z": 2}
 def clear_mode2_sync_cache(board_name: Optional[str] = None) -> None:
     if board_name is None:
         _m2_sync_cache.clear()
+        _m2_bindings_cache.clear()
         return
     stale = [key for key in _m2_sync_cache if key[0] == board_name]
     for key in stale:
         del _m2_sync_cache[key]
+    stale_b = [key for key in _m2_bindings_cache if key[0] == board_name]
+    for key in stale_b:
+        del _m2_bindings_cache[key]
 
 
 def sync_mode2_controls(scene) -> int:
@@ -3447,7 +3525,21 @@ def sync_mode2_controls(scene) -> int:
             mesh_name = board.get("morphrig_target_mesh", "")
             if not mesh_name:
                 continue
-            bindings = _load_json(board, "morphrig_driver_bindings", [])
+            raw_bindings = board.get("morphrig_driver_bindings", "")
+            if not raw_bindings:
+                continue
+            cache_key = (board.name, raw_bindings)
+            bindings = _m2_bindings_cache.get(cache_key)
+            if bindings is None:
+                try:
+                    parsed = json.loads(raw_bindings)
+                    bindings = parsed if isinstance(parsed, list) else []
+                except (TypeError, ValueError):
+                    bindings = []
+                stale_b = [k for k in _m2_bindings_cache if k[0] == board.name and k != cache_key]
+                for k in stale_b:
+                    del _m2_bindings_cache[k]
+                _m2_bindings_cache[cache_key] = bindings
             if not bindings:
                 continue
             pose_bones = board.pose.bones

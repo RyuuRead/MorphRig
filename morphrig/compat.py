@@ -98,6 +98,11 @@ def remove_shape_key_driver(target_mesh, shape_key_name: str) -> bool:
         return False
 
 
+def set_custom_shape_wire_width(pose_bone, width: float = 2.0) -> None:
+    if pose_bone is not None and hasattr(pose_bone, "custom_shape_wire_width"):
+        pose_bone.custom_shape_wire_width = float(width)
+
+
 def bind_fader_driver(
     target_mesh,
     shape_key_name: str,
