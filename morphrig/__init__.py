@@ -14,7 +14,7 @@ from bpy.props import (
 bl_info = {
     "name": "MorphRig",
     "author": "RyuuRead",
-    "version": (1, 0),
+    "version": (1, 1),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar > MikuMikuRig / MorphRig",
     "description": "3D Viewport Facial Board UI generator and MikuMikuRig companion",
@@ -22,6 +22,7 @@ bl_info = {
 }
 
 _syncing_kuchisync = False
+_syncing_follow_head_rot = False
 _last_scene_sig = None
 _pending_auto_merge = False
 
@@ -74,6 +75,24 @@ def _on_kuchisync_passthrough_updated(self, context):
             )
     finally:
         _syncing_kuchisync = False
+
+
+def _on_follow_head_rotation_updated(self, context):
+    global _syncing_follow_head_rot
+    if _syncing_follow_head_rot:
+        return
+    _syncing_follow_head_rot = True
+    try:
+        from . import rig_builder
+
+        boards = rig_builder.find_boards_for_mesh(context, self.target_mesh)
+        if not boards:
+            board = rig_builder.find_board_for_mesh(context, self.target_mesh)
+            boards = [board] if board is not None else []
+        for board in boards:
+            rig_builder.set_follow_head_rotation(board, self.follow_head_rotation)
+    finally:
+        _syncing_follow_head_rot = False
 
 
 class MorphRigPreferences(bpy.types.AddonPreferences):
@@ -133,6 +152,15 @@ class MorphRigSettings(bpy.types.PropertyGroup):
         name="Follow Head Bone",
         description="Parent the facial board to the detected MikuMikuRig head control bone",
         default=True,
+    )
+    follow_head_rotation: FloatProperty(
+        name="Follow Head Rotation",
+        description="Intensity of following head bone rotation (0.0 = upright, 1.0 = full follow)",
+        default=1.0,
+        min=0.0,
+        max=1.0,
+        subtype="FACTOR",
+        update=_on_follow_head_rotation_updated,
     )
     include_emotes_row: BoolProperty(
         name="Include Emotes Row",

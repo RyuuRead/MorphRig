@@ -1223,6 +1223,115 @@ def test_auto_merge_when_mmr_generated_after_morphrig():
     print("[Stage 9] PASS: deferred auto-merge rejects MMR-* metarigs and preserves KuchiSync across RIG-* merge")
 
 
+def test_follow_head_rotation_slider():
+    import math
+    from mathutils import Euler, Vector
+    import morphrig
+    from morphrig import rig_builder
+
+    _reset_scene()
+    face_mesh, _mmd_arm, rig_arm = _build_two_armature_mmr_rig()
+    for coll_name in ("Torso (Redirect)", "_parent"):
+        coll = rig_arm.data.collections.new(coll_name)
+        coll.assign(rig_arm.data.bones["head"])
+    _mmd_arm.hide_set(True)
+
+    bpy.context.scene.morphrig.target_mesh = face_mesh
+    bpy.context.scene.morphrig.follow_head_bone = True
+    bpy.context.scene.morphrig.follow_head_rotation = 0.0
+
+    # --- Embedded MMR mode ---
+    board = rig_builder.build_facial_board(
+        bpy.context,
+        face_mesh,
+        follow_head_bone=True,
+        follow_head_rotation=0.0,
+        separate_mouth_board=True,
+        merge_into_mmr_rig=True,
+    )
+    assert board == rig_arm
+    face_root_name = rig_builder.EMBEDDED_FACE_ROOT_NAME
+    face_pb = rig_arm.pose.bones[face_root_name]
+    assert rig_arm.data.bones[face_root_name].use_inherit_rotation is False
+    rot_con = face_pb.constraints.get(rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
+    assert rot_con is not None and abs(rot_con.influence - 0.0) < 1e-6
+
+    bpy.context.view_layer.update()
+    rest_rot = face_pb.matrix.to_quaternion().copy()
+    rest_pos = face_pb.matrix.translation.copy()
+
+    head_pb = rig_arm.pose.bones["head"]
+    head_pb.rotation_mode = "XYZ"
+    head_pb.rotation_euler = Euler((math.radians(45.0), 0.0, 0.0), "XYZ")
+    bpy.context.view_layer.update()
+    angle_0 = math.degrees(rest_rot.rotation_difference(face_pb.matrix.to_quaternion()).angle)
+    assert angle_0 < 1.0, f"Expected ~0 deg at 0.0, got {angle_0:.2f}"
+
+    # Live slider update to 0.5 and 1.0 without rebuild
+    bpy.context.scene.morphrig.follow_head_rotation = 0.5
+    assert abs(rot_con.influence - 0.5) < 1e-6
+    bpy.context.view_layer.update()
+    angle_half = math.degrees(rest_rot.rotation_difference(face_pb.matrix.to_quaternion()).angle)
+    assert 15.0 < angle_half < 30.0, f"Expected ~22.5 deg at 0.5, got {angle_half:.2f}"
+
+    bpy.context.scene.morphrig.follow_head_rotation = 1.0
+    assert abs(rot_con.influence - 1.0) < 1e-6
+    bpy.context.view_layer.update()
+    angle_full = math.degrees(rest_rot.rotation_difference(face_pb.matrix.to_quaternion()).angle)
+    assert abs(angle_full - 45.0) < 1.0, f"Expected ~45 deg at 1.0, got {angle_full:.2f}"
+
+    # Confirm translation follow at 0.0 rotation
+    bpy.context.scene.morphrig.follow_head_rotation = 0.0
+    head_pb.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
+    head_pb.location = Vector((0.25, 0.0, 0.0))
+    bpy.context.view_layer.update()
+    pos_delta = face_pb.matrix.translation - rest_pos
+    assert (pos_delta - Vector((0.25, 0.0, 0.0))).length < 1e-3, f"Expected head translation follow, got {pos_delta}"
+    head_pb.location = Vector((0.0, 0.0, 0.0))
+    rig_builder.remove_facial_board(bpy.context, rig_arm)
+
+    # --- Standalone board mode ---
+    standalone = rig_builder.build_facial_board(
+        bpy.context,
+        face_mesh,
+        follow_head_bone=True,
+        follow_head_rotation=0.0,
+        separate_mouth_board=False,
+        merge_into_mmr_rig=False,
+    )
+    assert standalone != rig_arm
+    s_rot_con = standalone.constraints.get(rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
+    assert s_rot_con is not None and s_rot_con.type == "LIMIT_ROTATION"
+    assert abs(s_rot_con.influence - 1.0) < 1e-6
+
+    bpy.context.view_layer.update()
+    s_rest_rot = standalone.matrix_world.to_quaternion().copy()
+    s_rest_pos = standalone.matrix_world.translation.copy()
+
+    head_pb.rotation_euler = Euler((math.radians(45.0), 0.0, 0.0), "XYZ")
+    bpy.context.view_layer.update()
+    s_angle_0 = math.degrees(s_rest_rot.rotation_difference(standalone.matrix_world.to_quaternion()).angle)
+    assert s_angle_0 < 1.0, f"Standalone: expected ~0 deg at 0.0, got {s_angle_0:.2f}"
+
+    rig_builder.set_follow_head_rotation(standalone, 0.5)
+    bpy.context.view_layer.update()
+    s_angle_half = math.degrees(s_rest_rot.rotation_difference(standalone.matrix_world.to_quaternion()).angle)
+    assert 15.0 < s_angle_half < 30.0, f"Standalone: expected ~22.5 deg at 0.5, got {s_angle_half:.2f}"
+
+    rig_builder.set_follow_head_rotation(standalone, 1.0)
+    bpy.context.view_layer.update()
+    s_angle_full = math.degrees(s_rest_rot.rotation_difference(standalone.matrix_world.to_quaternion()).angle)
+    assert abs(s_angle_full - 45.0) < 1.0, f"Standalone: expected ~45 deg at 1.0, got {s_angle_full:.2f}"
+
+    rig_builder.set_follow_head_rotation(standalone, 0.0)
+    head_pb.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
+    head_pb.location = Vector((0.3, 0.0, 0.0))
+    bpy.context.view_layer.update()
+    s_pos_delta = standalone.matrix_world.translation - s_rest_pos
+    assert (s_pos_delta - Vector((0.3, 0.0, 0.0))).length < 1e-3, f"Standalone: expected translation follow, got {s_pos_delta}"
+    print("[Stage 10] PASS: follow head rotation slider (0.0/0.5/1.0) works live for embedded & standalone")
+
+
 def run_all():
     test_startup_and_mmr_bridge_fallback()
     test_multilingual_semantic_mapper()
@@ -1233,8 +1342,9 @@ def run_all():
     test_two_armature_mmr_bridge()
     test_safe_icon_and_panel_draw()
     test_auto_merge_when_mmr_generated_after_morphrig()
+    test_follow_head_rotation_slider()
     _reset_scene()
-    print("ALL 9 MORPHRIG TEST STAGES PASSED")
+    print("ALL 10 MORPHRIG TEST STAGES PASSED")
 
 
 if __name__ == "__main__":

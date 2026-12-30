@@ -215,6 +215,7 @@ class MORPHRIG_OT_generate_board(bpy.types.Operator):
                 target_mesh,
                 slots_override=slots_override,
                 follow_head_bone=settings.follow_head_bone,
+                follow_head_rotation=settings.follow_head_rotation,
                 include_emotes=settings.include_emotes_row,
                 include_unmapped=settings.include_unmapped_keys,
                 board_scale=settings.board_scale,
@@ -378,6 +379,7 @@ class MORPHRIG_OT_rebuild_board(bpy.types.Operator):
                 target_mesh,
                 slots_override=slots_override,
                 follow_head_bone=settings.follow_head_bone,
+                follow_head_rotation=settings.follow_head_rotation,
                 include_emotes=settings.include_emotes_row,
                 include_unmapped=settings.include_unmapped_keys,
                 board_scale=settings.board_scale,
@@ -629,6 +631,14 @@ class MORPHRIG_PT_main_panel(bpy.types.Panel):
         col2 = box2.column(align=True)
         col2.prop(settings, "merge_into_mmr_rig", text="Merge into MMR rig")
         col2.prop(settings, "follow_head_bone", text="Follow head bone")
+        rot_row = col2.row()
+        rot_row.enabled = bool(settings.follow_head_bone)
+        rot_row.prop(
+            settings,
+            "follow_head_rotation",
+            text="Follow head rotation",
+            slider=True,
+        )
         col2.prop(settings, "separate_mouth_board", text="Separate mouth board")
         col2.prop(settings, "include_emotes_row", text="Include emotes row")
         col2.prop(settings, "include_unmapped_keys", text="Include unmapped keys")

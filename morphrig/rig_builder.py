@@ -23,6 +23,8 @@ TRACKS_COLLECTION = "Tracks"
 FADER_PREFIX = "Fader_"
 TRACK_PREFIX = "Track_"
 LIMIT_CONSTRAINT_NAME = "MorphRig_Limit"
+FOLLOW_HEAD_LOC_CONSTRAINT_NAME = "MorphRig_Follow_Head_Loc"
+FOLLOW_HEAD_ROT_CONSTRAINT_NAME = "MorphRig_Follow_Head_Rot"
 
 # Blender ID and bone names hold at most 63 UTF-8 bytes.
 _MAX_NAME_BYTES = 63
@@ -461,7 +463,41 @@ def _world_bounds(context, obj):
     return mins, maxs
 
 
-def _parent_to_bone_keep_world(context, child, parent_arm, bone_name: str) -> None:
+def _clamp_influence(value: float) -> float:
+    return max(0.0, min(1.0, float(value)))
+
+
+def _apply_follow_head_rotation_constraint(
+    pose_bone,
+    target_arm,
+    head_bone_name: str,
+    rotation_influence: float,
+) -> None:
+    constraints = pose_bone.constraints
+    for con_name in (FOLLOW_HEAD_LOC_CONSTRAINT_NAME, FOLLOW_HEAD_ROT_CONSTRAINT_NAME):
+        existing = constraints.get(con_name)
+        if existing is not None:
+            constraints.remove(existing)
+
+    # COPY_ROTATION in LOCAL -> LOCAL_WITH_PARENT copies only the head bone's
+    # pose delta rotation, avoiding rest-axis snapping and armature-scale drift.
+    rot_con = constraints.new("COPY_ROTATION")
+    rot_con.name = FOLLOW_HEAD_ROT_CONSTRAINT_NAME
+    rot_con.target = target_arm
+    rot_con.subtarget = head_bone_name
+    rot_con.mix_mode = "AFTER"
+    rot_con.target_space = "LOCAL"
+    rot_con.owner_space = "LOCAL_WITH_PARENT"
+    rot_con.influence = _clamp_influence(rotation_influence)
+
+
+def _parent_to_bone_keep_world(
+    context,
+    child,
+    parent_arm,
+    bone_name: str,
+    follow_head_rotation: float = 1.0,
+) -> None:
     # Bone parenting attaches at the bone tail, so the inverse includes the length offset.
     context.view_layer.update()
     depsgraph = context.evaluated_depsgraph_get()
@@ -473,11 +509,34 @@ def _parent_to_bone_keep_world(context, child, parent_arm, bone_name: str) -> No
         @ Matrix.Translation((0.0, pose_bone.bone.length, 0.0))
     )
     world = child.matrix_basis.copy()
+    rest_euler = world.to_euler("XYZ")
     child.parent = parent_arm
     child.parent_type = "BONE"
     child.parent_bone = bone_name
     child.matrix_parent_inverse = parent_matrix.inverted_safe()
     child.matrix_basis = world
+
+    # Use a world-space LIMIT_ROTATION constraint (inverted influence) to keep
+    # the standalone board upright while preserving BONE parenting.
+    existing = child.constraints.get(FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
+    if existing is not None:
+        child.constraints.remove(existing)
+    existing_loc = child.constraints.get(FOLLOW_HEAD_LOC_CONSTRAINT_NAME)
+    if existing_loc is not None:
+        child.constraints.remove(existing_loc)
+
+    val = _clamp_influence(follow_head_rotation)
+    lim_con = child.constraints.new("LIMIT_ROTATION")
+    lim_con.name = FOLLOW_HEAD_ROT_CONSTRAINT_NAME
+    lim_con.owner_space = "WORLD"
+    lim_con.use_limit_x = True
+    lim_con.use_limit_y = True
+    lim_con.use_limit_z = True
+    lim_con.min_x = lim_con.max_x = rest_euler.x
+    lim_con.min_y = lim_con.max_y = rest_euler.y
+    lim_con.min_z = lim_con.max_z = rest_euler.z
+    lim_con.influence = 1.0 - val
+    child["morphrig_follow_head_rotation"] = val
 
 
 def _configure_constrained_pose_bone(
@@ -1050,6 +1109,7 @@ def _build_embedded_mmr_rig(
     bounds_max: Vector,
     mid_y: float,
     build_options: dict,
+    follow_head_rotation: float = 1.0,
 ) -> bpy.types.Object:
     arm_world = embed_arm.matrix_world.copy()
     inv_arm = arm_world.inverted_safe()
@@ -1144,6 +1204,7 @@ def _build_embedded_mmr_rig(
                     if head_eb is not None:
                         face_root.parent = head_eb
                         face_root.use_connect = False
+                        face_root.use_inherit_rotation = False
                     root_bones.append(face_root_name)
                     owned_bones.append(face_root_name)
 
@@ -1173,6 +1234,7 @@ def _build_embedded_mmr_rig(
                     if head_eb is not None:
                         mouth_root.parent = head_eb
                         mouth_root.use_connect = False
+                        mouth_root.use_inherit_rotation = False
                     root_bones.append(mouth_root_name)
                     owned_bones.append(mouth_root_name)
 
@@ -1229,6 +1291,13 @@ def _build_embedded_mmr_rig(
             face_root_pb = embed_arm.pose.bones[face_root_name]
             face_root_pb.custom_shape = face_frame_wgt
             face_root_pb.use_custom_shape_bone_size = False
+            if follow_head_bone and head_bone_name and arm_data.bones.get(head_bone_name) is not None:
+                _apply_follow_head_rotation_constraint(
+                    face_root_pb,
+                    embed_arm,
+                    head_bone_name,
+                    rotation_influence=follow_head_rotation,
+                )
             _assign_visible_collection(
                 arm_data,
                 face_root_pb,
@@ -1286,6 +1355,13 @@ def _build_embedded_mmr_rig(
             mouth_root_pb = embed_arm.pose.bones[mouth_root_name]
             mouth_root_pb.custom_shape = mouth_frame_wgt
             mouth_root_pb.use_custom_shape_bone_size = False
+            if follow_head_bone and head_bone_name and arm_data.bones.get(head_bone_name) is not None:
+                _apply_follow_head_rotation_constraint(
+                    mouth_root_pb,
+                    embed_arm,
+                    head_bone_name,
+                    rotation_influence=follow_head_rotation,
+                )
             _assign_visible_collection(
                 arm_data,
                 mouth_root_pb,
@@ -1340,6 +1416,7 @@ def _build_embedded_mmr_rig(
         embed_arm["morphrig_mouth_box_size"] = float(local_box_size)
         embed_arm["morphrig_board_scale"] = float(face_scale if has_face else mouth_scale)
         embed_arm["morphrig_kuchisync_passthrough"] = False
+        embed_arm["morphrig_follow_head_rotation"] = _clamp_influence(follow_head_rotation)
         embed_arm["morphrig_build_options"] = json.dumps(build_options, ensure_ascii=False)
     except Exception:
         embed_arm["morphrig_owned_collections"] = json.dumps(owned_collections, ensure_ascii=False)
@@ -1364,6 +1441,7 @@ def build_facial_board(
     track_height: float = 0.12,
     separate_mouth_board: bool = True,
     merge_into_mmr_rig: bool = True,
+    follow_head_rotation: float = 1.0,
 ) -> bpy.types.Object:
     if target_mesh is None or target_mesh.type != "MESH":
         raise ValueError("Target must be a mesh object.")
@@ -1412,6 +1490,7 @@ def build_facial_board(
 
     build_options = {
         "follow_head_bone": bool(follow_head_bone),
+        "follow_head_rotation": _clamp_influence(follow_head_rotation),
         "include_emotes": bool(include_emotes),
         "include_unmapped": bool(include_unmapped),
         "board_scale": scale,
@@ -1451,6 +1530,7 @@ def build_facial_board(
             bounds_max,
             mid_y,
             build_options,
+            follow_head_rotation=follow_head_rotation,
         )
         if prev_active is embed_arm and prev_mode == "POSE":
             _select_board_only(context, embed_arm)
@@ -1532,7 +1612,13 @@ def build_facial_board(
         if mmr_arm is not None and head_bone_name and mmr_arm.pose.bones.get(head_bone_name) is not None:
             for board in created_boards:
                 if mmr_arm is not board:
-                    _parent_to_bone_keep_world(context, board, mmr_arm, head_bone_name)
+                    _parent_to_bone_keep_world(
+                        context,
+                        board,
+                        mmr_arm,
+                        head_bone_name,
+                        follow_head_rotation=follow_head_rotation,
+                    )
 
     context.view_layer.update()
     return created_boards[0]
@@ -1570,6 +1656,7 @@ def merge_standalone_boards_into_mmr(context, target_mesh=None) -> list:
             context,
             mesh,
             follow_head_bone=bool(build_opts.get("follow_head_bone", True)),
+            follow_head_rotation=float(build_opts.get("follow_head_rotation", 1.0)),
             include_emotes=bool(build_opts.get("include_emotes", True)),
             include_unmapped=bool(build_opts.get("include_unmapped", False)),
             board_scale=float(build_opts.get("board_scale", 1.0)),
@@ -1582,6 +1669,42 @@ def merge_standalone_boards_into_mmr(context, target_mesh=None) -> list:
         if embedded_arm not in merged:
             merged.append(embedded_arm)
     return merged
+
+
+def set_follow_head_rotation(board, influence: float) -> int:
+    """Update live head-rotation follow influence on an embedded or standalone board."""
+    if not _is_alive(board):
+        return 0
+    val = _clamp_influence(influence)
+    board["morphrig_follow_head_rotation"] = val
+
+    build_opts = _load_json(board, "morphrig_build_options", {})
+    if isinstance(build_opts, dict):
+        build_opts["follow_head_rotation"] = val
+        board["morphrig_build_options"] = json.dumps(build_opts, ensure_ascii=False)
+
+    updated = 0
+    if bool(board.get("morphrig_embedded", False)):
+        root_bones = _load_json(board, "morphrig_root_bones", [])
+        pose_bones = getattr(getattr(board, "pose", None), "bones", None)
+        if pose_bones is not None:
+            for bone_name in root_bones:
+                pb = pose_bones.get(bone_name)
+                if pb is None:
+                    continue
+                con = pb.constraints.get(FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
+                if con is not None:
+                    con.influence = val
+                    updated += 1
+    else:
+        constraints = getattr(board, "constraints", None)
+        if constraints is not None:
+            con = constraints.get(FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
+            if con is not None:
+                # Standalone board uses LIMIT_ROTATION with inverted influence.
+                con.influence = 1.0 - val if con.type == "LIMIT_ROTATION" else val
+                updated += 1
+    return updated
 
 
 def _iter_passthrough_bindings(board, vowel_keys: set, fader_map: dict, driver_bindings: list) -> list:
