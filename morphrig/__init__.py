@@ -5,6 +5,7 @@ import bpy
 from bpy.props import (
     BoolProperty,
     CollectionProperty,
+    EnumProperty,
     FloatProperty,
     IntProperty,
     PointerProperty,
@@ -142,6 +143,15 @@ class MorphRigSettings(bpy.types.PropertyGroup):
         description="Mesh object containing facial shape keys",
         type=bpy.types.Object,
         poll=_poll_target_mesh,
+    )
+    board_mode: EnumProperty(
+        name="Board Mode",
+        description="Choose between the Classic slider board and the Mode 2 Compact Joystick + On-Face Rig",
+        items=(
+            ("MODE_1", "Mode 1: Classic Board", "Generate the classic horizontal fader facial board (with optional separate mouth joystick)"),
+            ("MODE_2", "Mode 2: Compact Joystick + On-Face Rig", "Generate a compact 2D joystick board beside the head plus on-face controllers attached to the head bone"),
+        ),
+        default="MODE_1",
     )
     merge_into_mmr_rig: BoolProperty(
         name="Merge into MMR rig",

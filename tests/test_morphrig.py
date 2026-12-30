@@ -649,7 +649,12 @@ def _verify_embedded_mmr_rig_workflow():
     for root_name in (rig_builder.EMBEDDED_FACE_ROOT_NAME, rig_builder.EMBEDDED_MOUTH_ROOT_NAME):
         root_bone = rig_arm.data.bones.get(root_name)
         assert root_bone is not None, f"Missing embedded root bone {root_name}"
-        assert root_bone.parent is not None and root_bone.parent.name == "head"
+        root_pb = rig_arm.pose.bones[root_name]
+        loc_con = root_pb.constraints.get(rig_builder.FOLLOW_HEAD_LOC_CONSTRAINT_NAME)
+        rot_con = root_pb.constraints.get(rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
+        assert loc_con is not None and loc_con.type == "COPY_LOCATION" and loc_con.subtarget == "head"
+        assert loc_con.head_tail == 0.0
+        assert rot_con is not None and rot_con.type == "COPY_ROTATION" and rot_con.subtarget == "head"
 
     assert not any(b.name.startswith("Track_") for b in rig_arm.data.bones)
     assert not any(o.name.startswith("WGT_Slider_Track_") for o in bpy.data.objects)
@@ -1254,6 +1259,8 @@ def test_follow_head_rotation_slider():
     face_pb = rig_arm.pose.bones[face_root_name]
     assert rig_arm.data.bones[face_root_name].use_inherit_rotation is False
     rot_con = face_pb.constraints.get(rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
+    loc_con = face_pb.constraints.get(rig_builder.FOLLOW_HEAD_LOC_CONSTRAINT_NAME)
+    assert loc_con is not None and loc_con.type == "COPY_LOCATION" and loc_con.head_tail == 0.0
     assert rot_con is not None and abs(rot_con.influence - 0.0) < 1e-6
 
     bpy.context.view_layer.update()
@@ -1265,7 +1272,9 @@ def test_follow_head_rotation_slider():
     head_pb.rotation_euler = Euler((math.radians(45.0), 0.0, 0.0), "XYZ")
     bpy.context.view_layer.update()
     angle_0 = math.degrees(rest_rot.rotation_difference(face_pb.matrix.to_quaternion()).angle)
+    pos_drift_0 = (face_pb.matrix.translation - rest_pos).length
     assert angle_0 < 1.0, f"Expected ~0 deg at 0.0, got {angle_0:.2f}"
+    assert pos_drift_0 < 1e-4, f"Expected zero head-rotation tail swing at 0.0, got {pos_drift_0:.5f}"
 
     # Live slider update to 0.5 and 1.0 without rebuild
     bpy.context.scene.morphrig.follow_head_rotation = 0.5
@@ -1332,6 +1341,195 @@ def test_follow_head_rotation_slider():
     print("[Stage 10] PASS: follow head rotation slider (0.0/0.5/1.0) works live for embedded & standalone")
 
 
+def test_board_mode_2_onface_and_joystick():
+    import json
+    import math
+    from mathutils import Euler, Vector
+    import morphrig
+    from morphrig import rig_builder, widget_factory
+
+    _reset_scene()
+    face_mesh, _mmd_arm, rig_arm = _build_two_armature_mmr_rig()
+    for coll_name in ("Torso (Redirect)", "_parent"):
+        coll = rig_arm.data.collections.new(coll_name)
+        coll.assign(rig_arm.data.bones["head"])
+    _mmd_arm.hide_set(True)
+
+    # Snapshot host MMR bones & collections before Mode 2 build for non-collision audit.
+    orig_mmr_bones = set(rig_arm.data.bones.keys())
+    orig_mmr_colls = set(rig_arm.data.collections.keys())
+
+    # EnumProperty exists and defaults to MODE_1
+    assert hasattr(bpy.context.scene.morphrig, "board_mode")
+    assert bpy.context.scene.morphrig.board_mode == "MODE_1"
+
+    # --- 1. Embedded Mode 2 (without cheek keys first) ---
+    # Remove blush/cheek keys if any exist in fixture
+    for kb_name in list(face_mesh.data.shape_keys.key_blocks.keys()):
+        if kb_name != "Basis" and morphrig.semantic_mapper.is_cheek_name(kb_name):
+            face_mesh.shape_key_remove(face_mesh.data.shape_keys.key_blocks[kb_name])
+
+    board_no_cheek = rig_builder.build_facial_board(
+        bpy.context,
+        face_mesh,
+        follow_head_bone=True,
+        follow_head_rotation=0.0,
+        merge_into_mmr_rig=True,
+        board_mode="MODE_2",
+    )
+    assert board_no_cheek == rig_arm
+    assert rig_arm.get("morphrig_board_mode") == "MODE_2"
+    assert "MorphRig_OF_Cheek_R" not in rig_arm.data.bones
+    assert "MorphRig_OF_Cheek_L" not in rig_arm.data.bones
+    assert "MorphRig_OF_Brow_R" in rig_arm.data.bones
+    assert "MorphRig_OF_Eye_L" in rig_arm.data.bones
+    assert "MorphRig_OF_Mouth" in rig_arm.data.bones
+    assert "MorphRig_OF_Nose" in rig_arm.data.bones
+    rig_builder.remove_facial_board(bpy.context, rig_arm)
+
+    # --- 2. Embedded Mode 2 (WITH cheek keys) ---
+    face_mesh.shape_key_add(name="cheek_R")
+    face_mesh.shape_key_add(name="cheek_L")
+    for name in ("眉上", "眉下", "怒り", "困る", "びっくり", "まばたき", "笑い", "じと目", "あ", "い", "う", "え", "お", "口角上げ右", "口角上げ左", "口角下げ右", "口角下げ左"):
+        if face_mesh.data.shape_keys.key_blocks.get(name) is None:
+            face_mesh.shape_key_add(name=name)
+
+    board = rig_builder.build_facial_board(
+        bpy.context,
+        face_mesh,
+        follow_head_bone=True,
+        follow_head_rotation=0.0,
+        merge_into_mmr_rig=True,
+        board_mode="MODE_2",
+    )
+    assert board == rig_arm
+    assert "MorphRig_OF_Cheek_R" in rig_arm.data.bones
+    assert "MorphRig_OF_Cheek_L" in rig_arm.data.bones
+    assert "MorphRig_Joy_Eyebrows" in rig_arm.data.bones
+    assert "MorphRig_Joy_Eyes" in rig_arm.data.bones
+    assert "MorphRig_Joy_Mouth" in rig_arm.data.bones
+    assert "MorphRig_Sld_Mouth_1" in rig_arm.data.bones
+    assert "MorphRig_Sld_Mouth_2" in rig_arm.data.bones
+    assert "MorphRig_Sld_Mouth_3" in rig_arm.data.bones
+    assert "MorphRig_Joy_Corner_R" in rig_arm.data.bones
+    assert "MorphRig_Joy_Corner_L" in rig_arm.data.bones
+
+    # Non-collision audit: all added bones/collections strictly prefixed MorphRig_ / MorphRig:
+    new_bones = set(rig_arm.data.bones.keys()) - orig_mmr_bones
+    new_colls = set(rig_arm.data.collections.keys()) - orig_mmr_colls
+    assert new_bones and all(b.startswith("MorphRig_") for b in new_bones), f"Non-prefixed bones: {[b for b in new_bones if not b.startswith('MorphRig_')]}"
+    assert new_colls and all(c.startswith("MorphRig: ") for c in new_colls), f"Non-prefixed colls: {new_colls}"
+    assert orig_mmr_bones.issubset(rig_arm.data.bones.keys())
+    assert orig_mmr_colls.issubset(rig_arm.data.collections.keys())
+
+    # On-face root is directly parented to head bone for exact pivot orbit even when side board follow_head_rotation=0.0
+    head_pb = rig_arm.pose.bones["head"]
+    joy_root_pb = rig_arm.pose.bones[rig_builder.EMBEDDED_JOYSTICK_ROOT_NAME]
+    of_root_pb = rig_arm.pose.bones[rig_builder.EMBEDDED_ONFACE_ROOT_NAME]
+    joy_rot_con = joy_root_pb.constraints.get(rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
+    assert joy_rot_con is not None and abs(joy_rot_con.influence - 0.0) < 1e-6
+    assert of_root_pb.parent == head_pb, "Embedded on-face root MUST be directly parented to head bone"
+    assert rig_arm.data.bones[rig_builder.EMBEDDED_ONFACE_ROOT_NAME].use_inherit_rotation is True
+
+    bpy.context.view_layer.update()
+    joy_rest_rot = joy_root_pb.matrix.to_quaternion().copy()
+    joy_rest_pos = joy_root_pb.matrix.translation.copy()
+    of_rest_rot = of_root_pb.matrix.to_quaternion().copy()
+    of_rest_pos = of_root_pb.matrix.translation.copy()
+    head_rest_rot = head_pb.matrix.to_quaternion().copy()
+    head_pivot = head_pb.head.copy()
+
+    head_pb.rotation_mode = "XYZ"
+    head_pb.rotation_euler = Euler((math.radians(40.0), 0.0, 0.0), "XYZ")
+    bpy.context.view_layer.update()
+    joy_angle = math.degrees(joy_rest_rot.rotation_difference(joy_root_pb.matrix.to_quaternion()).angle)
+    joy_drift = (joy_root_pb.matrix.translation - joy_rest_pos).length
+    of_angle = math.degrees(of_rest_rot.rotation_difference(of_root_pb.matrix.to_quaternion()).angle)
+    head_rot_delta = head_pb.matrix.to_quaternion() @ head_rest_rot.inverted()
+    expected_of_pos = head_pivot + (head_rot_delta @ (of_rest_pos - head_pivot))
+    of_orbit_err = (of_root_pb.matrix.translation - expected_of_pos).length
+    assert joy_angle < 1.0, f"Mode2 side board should stay upright at 0.0, got {joy_angle:.2f}"
+    assert joy_drift < 1e-4, f"Mode2 side board should have zero tail swing, got {joy_drift:.5f}"
+    assert abs(of_angle - 40.0) < 1.0, f"Mode2 on-face rig MUST follow head rotation (40 deg), got {of_angle:.2f}"
+    assert of_orbit_err < 1e-4, f"Mode2 on-face root MUST orbit rigidly around head pivot, err={of_orbit_err:.6f}"
+
+    # Live slider change still never touches on-face parenting or rotation
+    rig_builder.set_follow_head_rotation(rig_arm, 0.5)
+    assert abs(joy_rot_con.influence - 0.5) < 1e-6
+    assert of_root_pb.parent == head_pb
+
+    # Driver evaluation sanity (Mouth joystick + Mouth slider A)
+    bindings = json.loads(rig_arm["morphrig_driver_bindings"])
+    joy_mouth_pb = rig_arm.pose.bones["MorphRig_Joy_Mouth"]
+    sld1_pb = rig_arm.pose.bones["MorphRig_Sld_Mouth_1"]
+    a_binding = next((b for b in bindings if b["bone"] == "MorphRig_Sld_Mouth_1"), None)
+    assert a_binding is not None, "Expected vowel A slider binding on MorphRig_Sld_Mouth_1"
+    sld1_pb.location.x = a_binding["travel"]
+    i_binding = next((b for b in bindings if b["bone"] == "MorphRig_Joy_Mouth" and b["axis"] == "LOC_X" and b["direction"] > 0), None)
+    assert i_binding is not None, "Expected vowel I joystick binding on MorphRig_Joy_Mouth"
+    joy_mouth_pb.location.x = i_binding["travel"]
+    bpy.context.view_layer.update()
+    assert abs(face_mesh.data.shape_keys.key_blocks[a_binding["shape_key"]].value - 1.0) < 0.05
+    assert abs(face_mesh.data.shape_keys.key_blocks[i_binding["shape_key"]].value - 1.0) < 0.05
+
+    # KuchiSync passthrough releases & rebinds Mode 2 vowel keys
+    vowel_keys = json.loads(rig_arm["morphrig_vowel_keys"])
+    assert vowel_keys, "Expected vowel keys registered in Mode 2"
+    rig_builder.set_kuchisync_passthrough(rig_arm, face_mesh, enabled=True)
+    bpy.context.view_layer.update()
+    assert rig_arm.get("morphrig_kuchisync_passthrough") is True
+    for fc in face_mesh.data.shape_keys.animation_data.drivers if face_mesh.data.shape_keys.animation_data else []:
+        for vk in vowel_keys:
+            assert f'key_blocks["{vk}"]' not in fc.data_path, f"Vowel key {vk} still driven during passthrough"
+    rig_builder.set_kuchisync_passthrough(rig_arm, face_mesh, enabled=False)
+    bpy.context.view_layer.update()
+    assert rig_arm.get("morphrig_kuchisync_passthrough") is False
+    assert abs(face_mesh.data.shape_keys.key_blocks[a_binding["shape_key"]].value - 1.0) < 0.05
+
+    # Clean removal audit (zero orphans, zero morphrig_* props, MMR intact)
+    assert rig_builder.remove_facial_board(bpy.context, rig_arm) is True
+    assert set(rig_arm.data.bones.keys()) == orig_mmr_bones
+    assert set(rig_arm.data.collections.keys()) == orig_mmr_colls
+    assert not [k for k in rig_arm.keys() if k.startswith("morphrig_")]
+    assert not [o for o in bpy.data.objects if o.name.startswith("WGT_MorphRig_M2_")]
+    assert not [o for o in bpy.data.objects if o.name.startswith(widget_factory.LABELS_OBJECT_PREFIX)]
+    assert face_mesh.data.shape_keys.animation_data is None
+
+    # --- 3. Standalone Mode 2 ---
+    head_pb.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
+    bpy.context.view_layer.update()
+    s_joy = rig_builder.build_facial_board(
+        bpy.context,
+        face_mesh,
+        follow_head_bone=True,
+        follow_head_rotation=0.0,
+        merge_into_mmr_rig=False,
+        board_mode="MODE_2",
+    )
+    assert s_joy.get("morphrig_board_mode") == "MODE_2"
+    onface_name = s_joy.get("morphrig_companion_board", "")
+    s_onface = bpy.data.objects.get(onface_name)
+    assert s_onface is not None and bool(s_onface.get("morphrig_is_onface_rig", False))
+    assert s_onface.constraints.get(rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME) is None
+
+    bpy.context.view_layer.update()
+    sj_rest = s_joy.matrix_world.to_quaternion().copy()
+    so_rest = s_onface.matrix_world.to_quaternion().copy()
+    head_pb.rotation_euler = Euler((math.radians(35.0), 0.0, 0.0), "XYZ")
+    bpy.context.view_layer.update()
+    sj_angle = math.degrees(sj_rest.rotation_difference(s_joy.matrix_world.to_quaternion()).angle)
+    so_angle = math.degrees(so_rest.rotation_difference(s_onface.matrix_world.to_quaternion()).angle)
+    assert sj_angle < 1.0, f"Standalone Mode2 joystick should stay upright at 0.0, got {sj_angle:.2f}"
+    assert abs(so_angle - 35.0) < 1.0, f"Standalone Mode2 on-face rig MUST follow head rotation (35 deg), got {so_angle:.2f}"
+    assert rig_builder.set_follow_head_rotation(s_onface, 0.0) == 0
+
+    rig_builder.remove_boards_for_mesh(bpy.context, face_mesh)
+    assert not rig_builder.find_all_boards()
+    assert not [o for o in bpy.data.objects if o.name.startswith("WGT_MorphRig_M2_")]
+    assert not [c for c in bpy.data.collections if c.name.startswith(widget_factory.WIDGET_COLLECTION_PREFIX)]
+    print("[Stage 11] PASS: Board Mode 2 (embedded & standalone), on-face locked to head, cheeks, drivers, KuchiSync, non-collision & clean removal")
+
+
 def run_all():
     test_startup_and_mmr_bridge_fallback()
     test_multilingual_semantic_mapper()
@@ -1343,8 +1541,9 @@ def run_all():
     test_safe_icon_and_panel_draw()
     test_auto_merge_when_mmr_generated_after_morphrig()
     test_follow_head_rotation_slider()
+    test_board_mode_2_onface_and_joystick()
     _reset_scene()
-    print("ALL 10 MORPHRIG TEST STAGES PASSED")
+    print("ALL 11 MORPHRIG TEST STAGES PASSED")
 
 
 if __name__ == "__main__":

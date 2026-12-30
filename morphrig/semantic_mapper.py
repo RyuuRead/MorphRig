@@ -188,6 +188,7 @@ _RAW_SEMANTIC_ENTRIES: tuple[tuple[str, str, int, tuple[str, ...]], ...] = (
     ("Emotes", "Heart", 20, ("はぁと", "heart")),
     ("Emotes", "Dizzy", 30, ("はちゅ目", "dizzy")),
     ("Emotes", "Blush", 40, ("照れ", "脸红", "blush")),
+    ("Emotes", "Cheek", 42, ("cheek", "頬", "ほほ", "ぷく")),
     ("Emotes", "Tears", 50, ("涙", "tears")),
     ("Emotes", "Sweat", 60, ("汗", "汗颜", "sweat")),
     ("Emotes", "Bang", 70, ("！", "bang")),
@@ -252,6 +253,26 @@ def map_shape_key(raw_name: str, include_unmapped: bool = False) -> Optional[Con
         shape_key_name=raw_name,
         priority=1000,
     )
+
+
+_CHEEK_TOKENS = ("cheek", "blush", "頬", "ほほ", "ぷく", "照れ", "脸红")
+
+
+def is_cheek_name(raw_name: str) -> bool:
+    """Return True if a raw shape key name represents a cheek or blush morph."""
+    norm = normalize_shape_key_name(raw_name)
+    if not norm:
+        return False
+    return any(token in norm for token in _CHEEK_TOKENS)
+
+
+def is_cheek_slot(slot: Optional[ControlSlot]) -> bool:
+    """Return True if a ControlSlot maps to a cheek or blush shape key."""
+    if slot is None:
+        return False
+    if slot.display_label in ("Blush", "Cheek"):
+        return True
+    return is_cheek_name(slot.shape_key_name)
 
 
 def scan_mesh_shape_keys(

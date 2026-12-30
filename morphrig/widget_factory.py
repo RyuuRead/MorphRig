@@ -171,6 +171,223 @@ def create_mouth_joystick_widget(name: str, scale: float, collection) -> bpy.typ
     return _create_wire_object(name, verts, edges, [], collection)
 
 
+def create_m2_quad_box_widget(name: str, size: float, collection) -> bpy.types.Object:
+    """2x2 square grid centered at origin for Mode 2 Eyebrows, Eyes, and Mouth boxes."""
+    h = float(size) * 0.5
+    verts = [
+        (-h, -h, 0.0),
+        (h, -h, 0.0),
+        (h, h, 0.0),
+        (-h, h, 0.0),
+        (0.0, -h, 0.0),
+        (0.0, h, 0.0),
+        (-h, 0.0, 0.0),
+        (h, 0.0, 0.0),
+    ]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (6, 7)]
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
+def create_m2_mouth_slider_track_widget(name: str, travel: float, collection) -> bpy.types.Object:
+    """Horizontal slider track line starting at origin along +X."""
+    verts = [(0.0, 0.0, 0.0), (float(travel), 0.0, 0.0)]
+    edges = [(0, 1)]
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
+def create_m2_corner_box_widget(
+    name: str,
+    total_w: float,
+    height: float,
+    collection,
+) -> bpy.types.Object:
+    """Wide 3-bay box (left sq | center | right sq) with horizontal midline."""
+    hw = float(total_w) * 0.5
+    hh = float(height) * 0.5
+    div = float(total_w) * 0.25
+    verts = [
+        (-hw, -hh, 0.0),
+        (hw, -hh, 0.0),
+        (hw, hh, 0.0),
+        (-hw, hh, 0.0),
+        (-hw, 0.0, 0.0),
+        (hw, 0.0, 0.0),
+        (-div, -hh, 0.0),
+        (-div, hh, 0.0),
+        (div, -hh, 0.0),
+        (div, hh, 0.0),
+    ]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (6, 7), (8, 9)]
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
+def create_m2_diamond_widget(name: str, radius: float, collection) -> bpy.types.Object:
+    """Diamond handle wire centered at origin."""
+    r = float(radius)
+    verts = [(0.0, r, 0.0), (r, 0.0, 0.0), (0.0, -r, 0.0), (-r, 0.0, 0.0)]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
+def create_m2_diamond_ring_widget(
+    name: str,
+    diamond_r: float,
+    ring_r: float,
+    collection,
+) -> bpy.types.Object:
+    """Diamond inside a circular ring for the Mode 2 Mouth center joystick."""
+    dr = float(diamond_r)
+    rr = float(ring_r)
+    segments = 24
+    verts = [(0.0, dr, 0.0), (dr, 0.0, 0.0), (0.0, -dr, 0.0), (-dr, 0.0, 0.0)]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+    base = len(verts)
+    for idx in range(segments):
+        angle = (2.0 * math.pi * idx) / segments
+        verts.append((rr * math.cos(angle), rr * math.sin(angle), 0.0))
+        edges.append((base + idx, base + ((idx + 1) % segments)))
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
+def create_m2_dot_widget(name: str, radius: float, collection) -> bpy.types.Object:
+    """Small circle with crosshair (+) matching the yellow Mode 2 micro-controls."""
+    r = float(radius)
+    segments = 16
+    verts = []
+    edges = []
+    for idx in range(segments):
+        angle = (2.0 * math.pi * idx) / segments
+        verts.append((r * math.cos(angle), r * math.sin(angle), 0.0))
+        edges.append((idx, (idx + 1) % segments))
+    base = len(verts)
+    verts.extend([(-r, 0.0, 0.0), (r, 0.0, 0.0), (0.0, -r, 0.0), (0.0, r, 0.0)])
+    edges.extend([(base, base + 1), (base + 2, base + 3)])
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
+def create_m2_onface_brow_widget(
+    name: str,
+    width: float,
+    height: float,
+    side: str,
+    collection,
+) -> bpy.types.Object:
+    """Tapered eyebrow bar matching the yellow on-face brow controller."""
+    hw = float(width) * 0.5
+    hh = float(height) * 0.5
+    sign = -1.0 if side == "R" else 1.0
+    # Outer tip slightly higher, inner edge tapers downward toward nose.
+    verts = [
+        (sign * hw, hh * 0.9, 0.0),
+        (-sign * hw, -hh * 0.25, 0.0),
+        (-sign * hw * 0.82, -hh * 0.9, 0.0),
+        (sign * hw * 0.15, hh * 0.35, 0.0),
+    ]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
+def create_m2_onface_circle_widget(name: str, radius: float, collection) -> bpy.types.Object:
+    """Small circle for red on-face brow-tip / outer-brow dots."""
+    r = float(radius)
+    segments = 16
+    verts = [
+        (r * math.cos((2.0 * math.pi * idx) / segments), r * math.sin((2.0 * math.pi * idx) / segments), 0.0)
+        for idx in range(segments)
+    ]
+    edges = [(idx, (idx + 1) % segments) for idx in range(segments)]
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
+def create_m2_onface_eye_widget(
+    name: str,
+    width: float,
+    height: float,
+    side: str,
+    collection,
+) -> bpy.types.Object:
+    """Slanted trapezoid matching the blue on-face eye controller."""
+    hw = float(width) * 0.5
+    hh = float(height) * 0.5
+    sign = -1.0 if side == "R" else 1.0
+    verts = [
+        (sign * hw, hh, 0.0),
+        (-sign * hw * 0.85, hh * 0.55, 0.0),
+        (-sign * hw * 0.95, -hh * 0.75, 0.0),
+        (sign * hw * 0.6, -hh, 0.0),
+    ]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
+def create_m2_onface_cheek_widget(
+    name: str,
+    width: float,
+    height: float,
+    collection,
+) -> bpy.types.Object:
+    """Crossed square / hourglass wire matching the blue on-face cheek controller."""
+    hw = float(width) * 0.5
+    hh = float(height) * 0.5
+    verts = [
+        (-hw, -hh, 0.0),
+        (hw, -hh, 0.0),
+        (hw, hh, 0.0),
+        (-hw, hh, 0.0),
+    ]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0), (0, 2), (1, 3)]
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
+def create_m2_onface_nose_widget(
+    name: str,
+    rx: float,
+    ry: float,
+    collection,
+) -> bpy.types.Object:
+    """Horizontal oval matching the green on-face nose controller."""
+    segments = 24
+    verts = [
+        (float(rx) * math.cos((2.0 * math.pi * idx) / segments), float(ry) * math.sin((2.0 * math.pi * idx) / segments), 0.0)
+        for idx in range(segments)
+    ]
+    edges = [(idx, (idx + 1) % segments) for idx in range(segments)]
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
+def create_m2_onface_mouth_widget(
+    name: str,
+    width: float,
+    depth: float,
+    collection,
+) -> bpy.types.Object:
+    """Curved upward smile arc matching the blue on-face mouth controller."""
+    hw = float(width) * 0.5
+    d = float(depth)
+    segments = 12
+    verts = []
+    edges = []
+    for idx in range(segments + 1):
+        t = (idx / segments) * 2.0 - 1.0
+        x = t * hw
+        y = d * (t * t - 0.5)
+        verts.append((x, y, 0.0))
+    for idx in range(segments):
+        edges.append((idx, idx + 1))
+    # Subtle lower rim for thickness matching the reference smile curve.
+    base = len(verts)
+    for idx in range(segments + 1):
+        t = (idx / segments) * 2.0 - 1.0
+        x = t * hw
+        y = d * (t * t - 0.5) - d * 0.14 * (1.0 - t * t)
+        verts.append((x, y, 0.0))
+    for idx in range(segments):
+        edges.append((base + idx, base + idx + 1))
+    edges.append((0, base))
+    edges.append((segments, base + segments))
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
 def _get_or_create_label_material(
     name: str,
     rgba: tuple[float, float, float, float],

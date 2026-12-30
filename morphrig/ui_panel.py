@@ -222,6 +222,7 @@ class MORPHRIG_OT_generate_board(bpy.types.Operator):
                 track_height=settings.track_height,
                 separate_mouth_board=settings.separate_mouth_board,
                 merge_into_mmr_rig=settings.merge_into_mmr_rig,
+                board_mode=settings.board_mode,
             )
         except (ValueError, RuntimeError) as exc:
             self.report({"WARNING"}, str(exc))
@@ -386,6 +387,7 @@ class MORPHRIG_OT_rebuild_board(bpy.types.Operator):
                 track_height=settings.track_height,
                 separate_mouth_board=settings.separate_mouth_board,
                 merge_into_mmr_rig=settings.merge_into_mmr_rig,
+                board_mode=settings.board_mode,
             )
         except (ValueError, RuntimeError) as exc:
             self.report({"WARNING"}, str(exc))
@@ -629,6 +631,7 @@ class MORPHRIG_PT_main_panel(bpy.types.Panel):
             icon=safe_icon("PREFERENCES"),
         )
         col2 = box2.column(align=True)
+        col2.prop(settings, "board_mode", text="Board mode")
         col2.prop(settings, "merge_into_mmr_rig", text="Merge into MMR rig")
         col2.prop(settings, "follow_head_bone", text="Follow head bone")
         rot_row = col2.row()
@@ -639,7 +642,9 @@ class MORPHRIG_PT_main_panel(bpy.types.Panel):
             text="Follow head rotation",
             slider=True,
         )
-        col2.prop(settings, "separate_mouth_board", text="Separate mouth board")
+        sep_row = col2.row()
+        sep_row.enabled = settings.board_mode != "MODE_2"
+        sep_row.prop(settings, "separate_mouth_board", text="Separate mouth board")
         col2.prop(settings, "include_emotes_row", text="Include emotes row")
         col2.prop(settings, "include_unmapped_keys", text="Include unmapped keys")
         box2.prop(settings, "board_scale", text="Board scale", slider=True)
