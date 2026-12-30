@@ -146,12 +146,12 @@ class MorphRigSettings(bpy.types.PropertyGroup):
     )
     board_mode: EnumProperty(
         name="Board Mode",
-        description="Choose between the Classic slider board and the Mode 2 Compact Joystick + On-Face Rig",
+        description="Choose between the Default dual-mode facial rig and the Legacy classic slider board",
         items=(
-            ("MODE_1", "Mode 1: Classic Board", "Generate the classic horizontal fader facial board (with optional separate mouth joystick)"),
-            ("MODE_2", "Mode 2: Compact Joystick + On-Face Rig", "Generate a compact 2D joystick board beside the head plus on-face controllers attached to the head bone"),
+            ("MODE_2", "Default", "Generate a compact 2D joystick board beside the head plus on-face controllers attached to the head bone"),
+            ("MODE_1", "Legacy", "Generate the classic horizontal fader facial board (with optional separate mouth joystick)"),
         ),
-        default="MODE_1",
+        default="MODE_2",
     )
     merge_into_mmr_rig: BoolProperty(
         name="Merge into MMR rig",
@@ -276,6 +276,16 @@ def _on_depsgraph_update_post(scene, _depsgraph=None):
     global _last_scene_sig, _pending_auto_merge
     if scene is None:
         return
+
+    # Fast-path Mode 2 bi-directional pose-bone sync (on-face <-> external board).
+    if any(
+        obj.type == "ARMATURE" and obj.get("morphrig_board_mode") == "MODE_2"
+        for obj in scene.objects
+    ):
+        from . import rig_builder
+
+        rig_builder.sync_mode2_controls(scene)
+
     sig = _compute_scene_sig(scene)
     if sig == _last_scene_sig:
         return

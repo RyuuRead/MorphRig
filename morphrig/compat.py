@@ -150,6 +150,79 @@ def bind_fader_driver(
     return fcurve
 
 
+def bind_multi_fader_driver(
+    target_mesh,
+    shape_key_name: str,
+    sources,
+):
+    """Bind one or more (board_armature, bone_name, track_len, transform_type, direction) sources.
+
+    Single-source entries delegate to bind_fader_driver() (AVERAGE + GENERATOR).
+    Multi-source entries use a C-native Simple Expression (SCRIPTED, use_self=False)
+    that sums max(0.0, v_i * coeff_i) so both on-face widgets and external board
+    controls drive the same shape key additively even with Auto Run disabled.
+    """
+    src_list = list(sources)
+    if not src_list:
+        raise ValueError("sources must contain at least one driver source")
+    if len(src_list) == 1:
+        board_armature, bone_name, track_len, transform_type, direction = src_list[0]
+        return bind_fader_driver(
+            target_mesh,
+            shape_key_name,
+            board_armature,
+            bone_name,
+            track_len,
+            transform_type=transform_type,
+            direction=direction,
+        )
+
+    if target_mesh is None or target_mesh.data is None:
+        raise ValueError("target_mesh must be a valid mesh object")
+    shape_keys = getattr(target_mesh.data, "shape_keys", None)
+    if shape_keys is None:
+        raise ValueError("target_mesh has no shape keys")
+    kb = shape_keys.key_blocks.get(shape_key_name)
+    if kb is None:
+        raise KeyError(f"Shape key '{shape_key_name}' not found")
+
+    remove_shape_key_driver(target_mesh, shape_key_name)
+
+    fcurve = kb.driver_add("value")
+    driver = fcurve.driver
+    driver.type = "SCRIPTED"
+    driver.use_self = False
+
+    while driver.variables:
+        driver.variables.remove(driver.variables[0])
+    while fcurve.modifiers:
+        fcurve.modifiers.remove(fcurve.modifiers[0])
+    while fcurve.keyframe_points:
+        fcurve.keyframe_points.remove(fcurve.keyframe_points[0])
+
+    terms = []
+    for idx, (board_armature, bone_name, track_len, transform_type, direction) in enumerate(src_list):
+        var = driver.variables.new()
+        var.name = f"v{idx}"
+        var.type = "TRANSFORMS"
+        target = var.targets[0]
+        target.id = board_armature
+        target.bone_target = bone_name
+        target.transform_type = transform_type
+        target.transform_space = "LOCAL_SPACE"
+        coeff = float(direction) / max(float(track_len), 1e-6)
+        terms.append(f"max(0.0, v{idx} * {coeff:.6f})")
+
+    # Nested binary max(...) prevents value doubling when bi-directional sync
+    # moves both on-face and external board controls to the same normalized value.
+    expr = terms[0]
+    for term in terms[1:]:
+        expr = f"max({expr}, {term})"
+    driver.expression = expr
+    fcurve.update()
+    return fcurve
+
+
 def iter_action_fcurves(action):
     if action is None:
         return

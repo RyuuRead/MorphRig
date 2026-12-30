@@ -139,6 +139,8 @@ _RAW_SEMANTIC_ENTRIES: tuple[tuple[str, str, int, tuple[str, ...]], ...] = (
     ("Eyebrows", "Angry 2", 21, ("怒り2", "怒った2")),
     ("Eyebrows", "Sad", 30, ("困る", "心配する", "やっかい", "brow_sad")),
     ("Eyebrows", "Sad 2", 31, ("困る2", "心配する2")),
+    ("Eyebrows", "Embarrass", 35, ("恥ずかしい", "embarrass")),
+    ("Eyebrows", "Grieve", 36, ("悲しむ", "grieve")),
     ("Eyebrows", "Serious", 40, ("真面目", "brow_serious")),
     ("Eyebrows", "Up", 50, ("上", "brow_up")),
     ("Eyebrows", "Down", 60, ("下", "brow_down")),
@@ -151,27 +153,47 @@ _RAW_SEMANTIC_ENTRIES: tuple[tuple[str, str, int, tuple[str, ...]], ...] = (
     ("Eyes", "Smile 2", 31, ("笑い2", "喜び2")),
     ("Eyes", "Calm", 40, ("なごみ", "慈愛", "eye_calm")),
     ("Eyes", "Calm 2", 41, ("慈愛2",)),
+    ("Eyes", "Wince", 45, ("はぅ", "wince", "hau")),
     ("Eyes", "Wide", 50, ("びっくり", "驚かす", "eye_wide", "surprise")),
     ("Eyes", "Jito", 60, ("じと目", "ジト目", "jito")),
     ("Eyes", "Jito 2", 61, ("じと目2", "ジト目2")),
     ("Eyes", "Sharp", 70, ("怒り目", "キリッ", "eye_sharp")),
-    ("Eyes", "Sharp 2", 71, ("キリッ2",)),
+    ("Eyes", "Sharp 2", 71, ("キリッ2", "怒り目2")),
     ("Eyes", "Pain", 80, ("痛み", "eye_pain")),
     ("Eyes", "Pain 2", 81, ("痛み2",)),
     ("Eyes", "Pain 3", 82, ("痛み3",)),
-    ("Eyes", "Lid Adj", 90, ("眼角上", "眼角下", "下眼上")),
+    ("Eyes", "Eye Corner Up", 90, ("眼角上",)),
+    ("Eyes", "Eye Corner Dn", 91, ("眼角下",)),
+    ("Eyes", "Lower Lid Up", 92, ("下眼上",)),
+    ("Eyes", "No Highlight", 93, ("ハイライト消", "no_highlight")),
+    ("Eyes", "Eye Hide", 94, ("眼无", "eye_hide")),
+    ("Eyes", "Upper Lid Up", 95, ("眼睑上", "upper_lid_up")),
+    ("Eyes", "Pupil Small", 96, ("瞳小", "pupil_small")),
+    ("Eyes", "Pupil Thin", 97, ("瞳縦潰れ", "pupil_thin")),
     ("Lips", "Smile", 10, ("にやり", "にっこり", "ワ", "口角上げ", "smile", "grin", "mouth_smile")),
     ("Lips", "Smile 1", 11, ("ワ1",)),
     ("Lips", "Smile 2", 12, ("にやり2", "ワ2")),
     ("Lips", "Smile 3", 13, ("にやり3",)),
     ("Lips", "Frown", 20, ("口角下げ", "ムッ", "∧", "frown", "snarl", "mouth_frown")),
     ("Lips", "Frown 2", 21, ("口角下げ2",)),
-    ("Lips", "Cat", 30, ("ω", "倒ω", "cat")),
+    ("Lips", "Cat", 30, ("ω", "倒ω", "口ω", "cat")),
+    ("Lips", "Cat Down", 31, ("ω下",)),
     ("Lips", "Wide", 40, ("口横広げ", "mouth_wide")),
     ("Lips", "Narrow", 50, ("口横狭め", "口横缩げ", "mouth_narrow", "pucker")),
     ("Lips", "Narrow 2", 51, ("口横缩げ2",)),
-    ("Lips", "Tongue", 60, ("てへぺろ", "ぺろっ", "舌広げ", "tongue")),
-    ("Lips", "Mouth H/V", 70, ("口上", "口下", "口")),
+    ("Lips", "Tongue Out", 60, ("ぺろっ",)),
+    ("Lips", "Tongue Side", 61, ("てへぺろ",)),
+    ("Lips", "Tongue Wide", 62, ("舌広げ",)),
+    ("Lips", "Tongue", 63, ("tongue",)),
+    ("Lips", "Mouth Up", 70, ("口上",)),
+    ("Lips", "Mouth Down", 71, ("口下",)),
+    ("Lips", "Mouth Shift", 72, ("口左", "口右")),
+    ("Lips", "Mouth Open", 73, ("口",)),
+    ("Lips", "Box Mouth", 74, ("□", "box_mouth")),
+    ("Lips", "Triangle", 75, ("▲", "triangle_mouth")),
+    ("Lips", "Jaw Adj", 76, ("下顎調整", "jaw_adj")),
+    ("Lips", "Teeth Up", 77, ("歯上", "teeth_up")),
+    ("Lips", "Teeth Dn", 78, ("歯下", "teeth_dn")),
     ("Vowels", "A", 10, ("あ", "大口", "a", "aa", "mouth_a")),
     ("Vowels", "A 2", 11, ("あ2",)),
     ("Vowels", "I", 20, ("い", "i", "ih", "mouth_i")),
@@ -195,6 +217,10 @@ _RAW_SEMANTIC_ENTRIES: tuple[tuple[str, str, int, tuple[str, ...]], ...] = (
     ("Emotes", "Bang 2", 71, ("！！",)),
     ("Emotes", "Query", 80, ("？", "question")),
     ("Emotes", "Vein", 90, ("怒", "111", "1111", "11+", "anger_mark")),
+    ("Emotes", "Dread", 91, ("恐ろしい子！", "恐ろしい子", "dread")),
+    ("Emotes", "Gloom Lines", 92, ("黑线", "黒線", "gloom_lines")),
+    ("Emotes", "Persist", 93, ("永続", "persist")),
+    ("Emotes", "Serious Alt", 94, ("真面目衣",)),
 )
 
 
@@ -239,6 +265,29 @@ def map_shape_key(raw_name: str, include_unmapped: bool = False) -> Optional[Con
             shape_key_name=raw_name,
             priority=priority,
         )
+
+    variant_match = re.match(r"^(.*?)\s*(\d+)$", base_name)
+    if variant_match:
+        stem, num = variant_match.group(1).strip(), variant_match.group(2)
+        if stem:
+            stem_hit = _SEMANTIC_DICT.get(stem)
+            if stem_hit is None:
+                inner = re.match(r"^(.*?)\s*(\d+)$", stem)
+                if inner:
+                    inner_stem, inner_num = inner.group(1).strip(), inner.group(2)
+                    inner_hit = _SEMANTIC_DICT.get(inner_stem)
+                    if inner_hit is not None:
+                        stem_hit = inner_hit
+                        num = f"{inner_num}-{num}"
+            if stem_hit is not None:
+                row, label, priority = stem_hit
+                return ControlSlot(
+                    row=row,
+                    display_label=f"{label} {num}",
+                    side=side,
+                    shape_key_name=raw_name,
+                    priority=priority,
+                )
 
     if not include_unmapped:
         return None
@@ -301,6 +350,23 @@ def scan_mesh_shape_keys(
         slots.append(slot)
 
     slots.sort(key=lambda s: (_ROW_INDEX.get(s.row, len(ROW_ORDER)), s.priority))
+
+    # Auto-disambiguate any duplicate (row, display_label, side) so no two sliders
+    # on the same board ever share an identical label. Strip trailing " <int>" so
+    # collisions on "Smile 2" become "Smile 3" instead of "Smile 2 2".
+    _trailing_num_re = re.compile(r"^(.*?)\s+\d+$")
+    taken: dict[tuple[str, str], set[str]] = {}
+    for slot in slots:
+        bucket = taken.setdefault((slot.row, slot.side), set())
+        if slot.display_label in bucket:
+            m = _trailing_num_re.match(slot.display_label)
+            base = m.group(1) if m else slot.display_label
+            suffix = 2
+            while f"{base} {suffix}" in bucket:
+                suffix += 1
+            slot.display_label = f"{base} {suffix}"
+        bucket.add(slot.display_label)
+
     return slots
 
 

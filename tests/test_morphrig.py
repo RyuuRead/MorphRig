@@ -354,6 +354,7 @@ def _build_board_fixture(merge_into_mmr_rig=False):
     mesh_obj.select_set(True)
     bpy.context.view_layer.objects.active = mesh_obj
     bpy.context.scene.morphrig.target_mesh = mesh_obj
+    bpy.context.scene.morphrig.board_mode = "MODE_1"
     bpy.context.scene.morphrig.merge_into_mmr_rig = merge_into_mmr_rig
 
     res = bpy.ops.morphrig.generate_board()
@@ -603,6 +604,7 @@ def _verify_embedded_mmr_rig_workflow():
     bpy.context.view_layer.objects.active = rig_arm
     settings = bpy.context.scene.morphrig
     settings.target_mesh = None
+    settings.board_mode = "MODE_1"
     settings.merge_into_mmr_rig = True
     assert bpy.ops.morphrig.scan_shape_keys() == {"FINISHED"}
     assert settings.target_mesh == face_mesh
@@ -1104,6 +1106,7 @@ def test_safe_icon_and_panel_draw():
     assert rig_builder.remove_boards_for_mesh(bpy.context, face_mesh) == 1
     assert rig_builder.find_board_for_mesh(bpy.context, face_mesh) is None
 
+    bpy.context.scene.morphrig.board_mode = "MODE_1"
     bpy.context.scene.morphrig.merge_into_mmr_rig = False
     assert bpy.ops.morphrig.generate_board() == {"FINISHED"}
     standalone_records = _draw_records()
@@ -1144,6 +1147,7 @@ def test_auto_merge_when_mmr_generated_after_morphrig():
     bpy.context.view_layer.objects.active = face_mesh
     settings = bpy.context.scene.morphrig
     settings.target_mesh = face_mesh
+    settings.board_mode = "MODE_1"
     settings.merge_into_mmr_rig = True
     assert bpy.ops.morphrig.generate_board() == {"FINISHED"}
 
@@ -1381,10 +1385,17 @@ def test_board_mode_2_onface_and_joystick():
     assert rig_arm.get("morphrig_board_mode") == "MODE_2"
     assert "MorphRig_OF_Cheek_R" not in rig_arm.data.bones
     assert "MorphRig_OF_Cheek_L" not in rig_arm.data.bones
-    assert "MorphRig_OF_Brow_R" in rig_arm.data.bones
-    assert "MorphRig_OF_Eye_L" in rig_arm.data.bones
-    assert "MorphRig_OF_Mouth" in rig_arm.data.bones
-    assert "MorphRig_OF_Nose" in rig_arm.data.bones
+    assert "MorphRig_OF_Brow_Master_R" in rig_arm.data.bones
+    assert "MorphRig_OF_Brow_In_R" in rig_arm.data.bones
+    assert "MorphRig_OF_Brow_Mid_R" in rig_arm.data.bones
+    assert "MorphRig_OF_Brow_Out_R" in rig_arm.data.bones
+    assert "MorphRig_OF_Lid_Upper_L" in rig_arm.data.bones
+    assert "MorphRig_OF_Lid_Lower_L" in rig_arm.data.bones
+    assert "MorphRig_OF_Center_1" in rig_arm.data.bones
+    assert "MorphRig_OF_Mouth_Center" in rig_arm.data.bones
+    assert "MorphRig_OF_Mouth_Corner_L" in rig_arm.data.bones
+    assert "MorphRig_OF_Jaw" in rig_arm.data.bones
+    assert not any("Eye_Goggle" in b or "Eye_Ring" in b for b in rig_arm.data.bones.keys())
     rig_builder.remove_facial_board(bpy.context, rig_arm)
 
     # --- 2. Embedded Mode 2 (WITH cheek keys) ---
@@ -1405,6 +1416,12 @@ def test_board_mode_2_onface_and_joystick():
     assert board == rig_arm
     assert "MorphRig_OF_Cheek_R" in rig_arm.data.bones
     assert "MorphRig_OF_Cheek_L" in rig_arm.data.bones
+    assert "MorphRig_OF_Brow_Master_R" in rig_arm.data.bones
+    assert rig_arm.data.bones["MorphRig_OF_Brow_In_R"].parent == rig_arm.data.bones["MorphRig_OF_Brow_Master_R"]
+    assert rig_arm.data.bones["MorphRig_OF_Brow_Mid_R"].parent == rig_arm.data.bones["MorphRig_OF_Brow_Master_R"]
+    assert rig_arm.data.bones["MorphRig_OF_Brow_Out_R"].parent == rig_arm.data.bones["MorphRig_OF_Brow_Master_R"]
+    assert "MorphRig_OF_Preset_1" in rig_arm.data.bones
+    assert not any("Eye_Goggle" in b or "Eye_Ring" in b for b in rig_arm.data.bones.keys())
     assert "MorphRig_Joy_Eyebrows" in rig_arm.data.bones
     assert "MorphRig_Joy_Eyes" in rig_arm.data.bones
     assert "MorphRig_Joy_Mouth" in rig_arm.data.bones
@@ -1429,6 +1446,8 @@ def test_board_mode_2_onface_and_joystick():
     joy_rot_con = joy_root_pb.constraints.get(rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
     assert joy_rot_con is not None and abs(joy_rot_con.influence - 0.0) < 1e-6
     assert of_root_pb.parent == head_pb, "Embedded on-face root MUST be directly parented to head bone"
+    assert of_root_pb.bone.hide is True, "Embedded on-face root stick bone should be hidden"
+    assert rig_arm.data.bones["MorphRig_OF_Mouth_Center"].hide is False, "Child on-face bones must stay visible"
     assert rig_arm.data.bones[rig_builder.EMBEDDED_ONFACE_ROOT_NAME].use_inherit_rotation is True
 
     bpy.context.view_layer.update()
@@ -1458,7 +1477,7 @@ def test_board_mode_2_onface_and_joystick():
     assert abs(joy_rot_con.influence - 0.5) < 1e-6
     assert of_root_pb.parent == head_pb
 
-    # Driver evaluation sanity (Mouth joystick + Mouth slider A)
+    # Driver evaluation sanity (Mouth joystick + Mouth slider A + dual-mode additive Blink)
     bindings = json.loads(rig_arm["morphrig_driver_bindings"])
     joy_mouth_pb = rig_arm.pose.bones["MorphRig_Joy_Mouth"]
     sld1_pb = rig_arm.pose.bones["MorphRig_Sld_Mouth_1"]
@@ -1471,6 +1490,54 @@ def test_board_mode_2_onface_and_joystick():
     bpy.context.view_layer.update()
     assert abs(face_mesh.data.shape_keys.key_blocks[a_binding["shape_key"]].value - 1.0) < 0.05
     assert abs(face_mesh.data.shape_keys.key_blocks[i_binding["shape_key"]].value - 1.0) < 0.05
+
+    # Bi-directional live sync test (max(...) driver = zero doubling + depsgraph sync)
+    blink_entries = [
+        b for b in bindings
+        if b["shape_key"] == "まばたき" and b["bone"] in ("MorphRig_Joy_Eyes", "MorphRig_OF_Lid_Upper_L", "MorphRig_OF_Lid_Upper_R")
+    ]
+    joy_blink = next((b for b in blink_entries if b["bone"] == "MorphRig_Joy_Eyes"), None)
+    of_blink = next((b for b in blink_entries if b["bone"].startswith("MorphRig_OF_Lid_Upper_")), None)
+    if joy_blink is not None and of_blink is not None:
+        blink_fc = next(
+            fc for fc in face_mesh.data.shape_keys.animation_data.drivers
+            if 'key_blocks["まばたき"]' in fc.data_path
+        )
+        assert blink_fc.driver.is_simple_expression is True, "Multi-source driver must remain C-native simple expression"
+
+        joy_eyes_pb = rig_arm.pose.bones["MorphRig_Joy_Eyes"]
+        of_lid_pb = rig_arm.pose.bones[of_blink["bone"]]
+        joy_eyes_pb.location.y = 0.0
+        of_lid_pb.location.y = 0.0
+        rig_builder.clear_mode2_sync_cache()
+        morphrig._on_depsgraph_update_post(bpy.context.scene)
+
+        # On-Face -> External Board (0.6)
+        of_lid_pb.location.y = 0.6 * of_blink["travel"] * of_blink["direction"]
+        morphrig._on_depsgraph_update_post(bpy.context.scene)
+        bpy.context.view_layer.update()
+        expected_joy_y = 0.6 * joy_blink["travel"] * joy_blink["direction"]
+        assert abs(joy_eyes_pb.location.y - expected_joy_y) < 1e-4, f"Expected joy sync to {expected_joy_y}, got {joy_eyes_pb.location.y}"
+        assert abs(face_mesh.data.shape_keys.key_blocks["まばたき"].value - 0.6) < 0.05, (
+            f"Expected exact 0.6 (zero doubling), got {face_mesh.data.shape_keys.key_blocks['まばたき'].value}"
+        )
+
+        # External Board -> On-Face (0.25)
+        joy_eyes_pb.location.y = 0.25 * joy_blink["travel"] * joy_blink["direction"]
+        morphrig._on_depsgraph_update_post(bpy.context.scene)
+        bpy.context.view_layer.update()
+        expected_of_y = 0.25 * of_blink["travel"] * of_blink["direction"]
+        assert abs(of_lid_pb.location.y - expected_of_y) < 1e-4, f"Expected on-face sync to {expected_of_y}, got {of_lid_pb.location.y}"
+        assert abs(face_mesh.data.shape_keys.key_blocks["まばたき"].value - 0.25) < 0.05, (
+            f"Expected exact 0.25 (zero doubling), got {face_mesh.data.shape_keys.key_blocks['まばたき'].value}"
+        )
+
+        # Reset to 0.0
+        joy_eyes_pb.location.y = 0.0
+        morphrig._on_depsgraph_update_post(bpy.context.scene)
+        bpy.context.view_layer.update()
+        assert abs(of_lid_pb.location.y) < 1e-4
+        assert abs(face_mesh.data.shape_keys.key_blocks["まばたき"].value) < 0.05
 
     # KuchiSync passthrough releases & rebinds Mode 2 vowel keys
     vowel_keys = json.loads(rig_arm["morphrig_vowel_keys"])
@@ -1486,6 +1553,55 @@ def test_board_mode_2_onface_and_joystick():
     assert rig_arm.get("morphrig_kuchisync_passthrough") is False
     assert abs(face_mesh.data.shape_keys.key_blocks[a_binding["shape_key"]].value - 1.0) < 0.05
 
+    # 100% shape key coverage audit (every scanned/enabled slot must have a live driver)
+    expected_slots = morphrig.semantic_mapper.scan_mesh_shape_keys(face_mesh, include_emotes=True, include_unmapped=False)
+    expected_keys = {s.shape_key_name for s in expected_slots}
+    bound_keys = {b["shape_key"] for b in bindings}
+    assert bound_keys == expected_keys, f"Missing drivers for Mode 2 keys: {expected_keys - bound_keys}"
+
+    # Specific labels & zero-duplicate auto-disambiguator check
+    sm = morphrig.semantic_mapper
+    assert sm.map_shape_key("眼角上").display_label == "Eye Corner Up"
+    assert sm.map_shape_key("眼角下").display_label == "Eye Corner Dn"
+    assert sm.map_shape_key("下眼上").display_label == "Lower Lid Up"
+    assert sm.map_shape_key("ぺろっ").display_label == "Tongue Out"
+    assert sm.map_shape_key("てへぺろ").display_label == "Tongue Side"
+    assert sm.map_shape_key("舌広げ").display_label == "Tongue Wide"
+    assert sm.map_shape_key("口上").display_label == "Mouth Up"
+    assert sm.map_shape_key("口下").display_label == "Mouth Down"
+    shift_l = sm.map_shape_key("口左")
+    assert shift_l.display_label == "Mouth Shift" and shift_l.side == "L"
+    shift_r = sm.map_shape_key("口右")
+    assert shift_r.display_label == "Mouth Shift" and shift_r.side == "R"
+    assert sm.map_shape_key("口").display_label == "Mouth Open"
+
+    # Auto-disambiguator must strip trailing numbers ("Smile 2" collision -> "Smile 3", not "Smile 2 2")
+    dup_mesh_data = bpy.data.meshes.new("DupLabelTest")
+    dup_mesh_data.from_pydata([(0.0, 0.0, 0.0)], [], [])
+    dup_obj = bpy.data.objects.new("DupLabelTest", dup_mesh_data)
+    bpy.context.scene.collection.objects.link(dup_obj)
+    for sk_name in ("Basis", "ワ2", "にやり2", "怒り目2"):
+        dup_obj.shape_key_add(name=sk_name, from_mix=False)
+    dup_slots = sm.scan_mesh_shape_keys(dup_obj, include_emotes=True, include_unmapped=True)
+    dup_labels = [s.display_label for s in dup_slots]
+    assert "Smile 2 2" not in dup_labels, f"Got ugly label in {dup_labels}"
+    assert "Smile 2" in dup_labels and "Smile 3" in dup_labels, f"Expected Smile 2 & Smile 3 in {dup_labels}"
+    assert "Sharp 2" in dup_labels, f"Expected 怒り目2 -> Sharp 2 in {dup_labels}"
+    bpy.data.objects.remove(dup_obj, do_unlink=True)
+    bpy.data.meshes.remove(dup_mesh_data)
+
+    # Outer board frame widget must be assigned and selectable on MorphRig_Joystick_Root
+    assert joy_root_pb.custom_shape is not None
+    assert joy_root_pb.custom_shape.name.startswith("WGT_MorphRig_M2_Board_Frame_")
+    assert joy_root_pb.bone.hide_select is False
+
+    # Overflow 2-column spacing must avoid label-to-diamond collision
+    m_metrics = rig_builder._plan_mode2_metrics(1.0)
+    ov_plan = rig_builder._plan_mode2_overflow_bank(expected_slots, set(), m_metrics)
+    if ov_plan["items"]:
+        min_needed = ov_plan["travel"] + ov_plan["label_pad"] + ov_plan["est_label_w"] + ov_plan["diamond_r"]
+        assert ov_plan["col_step"] > min_needed, f"Overflow col_step {ov_plan['col_step']} <= needed {min_needed}"
+
     # Clean removal audit (zero orphans, zero morphrig_* props, MMR intact)
     assert rig_builder.remove_facial_board(bpy.context, rig_arm) is True
     assert set(rig_arm.data.bones.keys()) == orig_mmr_bones
@@ -1495,10 +1611,62 @@ def test_board_mode_2_onface_and_joystick():
     assert not [o for o in bpy.data.objects if o.name.startswith(widget_factory.LABELS_OBJECT_PREFIX)]
     assert face_mesh.data.shape_keys.animation_data is None
 
-    # --- 3. Standalone Mode 2 ---
+    # --- 3. Landmark accuracy on tall/wide full-body mesh with localized face deltas ---
+    tall_mesh_data = bpy.data.meshes.new("TallBodyFaceTest")
+    tall_verts = [
+        # Wide dress/body bounding corners (1.4m wide x 1.8m tall)
+        (-0.7, -0.5, 0.0), (0.7, -0.5, 0.0), (0.7, 0.5, 1.8), (-0.7, 0.5, 1.8),
+        # Eye R vertices (around -0.042, -0.09, 1.50)
+        (-0.048, -0.09, 1.50), (-0.036, -0.09, 1.50),
+        # Eye L vertices (around +0.042, -0.09, 1.50)
+        (0.036, -0.09, 1.50), (0.048, -0.09, 1.50),
+        # Mouth vertices (around 0.0, -0.085, 1.44)
+        (-0.02, -0.085, 1.44), (0.02, -0.085, 1.44),
+    ]
+    tall_mesh_data.from_pydata(tall_verts, [], [])
+    tall_obj = bpy.data.objects.new("TallBodyFaceTest", tall_mesh_data)
+    bpy.context.scene.collection.objects.link(tall_obj)
+    tall_obj.shape_key_add(name="Basis", from_mix=False)
+    sk_blink = tall_obj.shape_key_add(name="まばたき", from_mix=False)
+    for vi in (4, 5, 6, 7):
+        sk_blink.data[vi].co.z -= 0.01
+    sk_blink.value = 0.0
+    sk_a = tall_obj.shape_key_add(name="あ", from_mix=False)
+    for vi in (8, 9):
+        sk_a.data[vi].co.z -= 0.015
+    sk_a.value = 0.0
+
+    tall_board = rig_builder.build_facial_board(
+        bpy.context,
+        tall_obj,
+        follow_head_bone=False,
+        merge_into_mmr_rig=False,
+        board_mode="MODE_2",
+    )
+    assert not tall_board.get("morphrig_companion_board", ""), "Standalone Mode 2 must be ONE unified armature"
+    bpy.context.view_layer.update()
+    # 0 eyebrow shape keys -> all MorphRig_OF_Brow_* bones must be hidden, bound eye/mouth visible
+    for bname in ("MorphRig_OF_Brow_Master_R", "MorphRig_OF_Brow_Master_L", "MorphRig_OF_Brow_In_R", "MorphRig_OF_Brow_Mid_L", "MorphRig_OF_Brow_Out_R"):
+        assert tall_board.data.bones[bname].hide is True, f"Unbound brow bone {bname} should be hidden"
+    assert tall_board.data.bones["MorphRig_OF_Lid_Upper_R"].hide is False
+    assert tall_board.data.bones["MorphRig_OF_Mouth_Center"].hide is False
+    eye_r_world = tall_board.matrix_world @ tall_board.pose.bones["MorphRig_OF_Lid_Upper_R"].head
+    eye_l_world = tall_board.matrix_world @ tall_board.pose.bones["MorphRig_OF_Lid_Upper_L"].head
+    mouth_world = tall_board.matrix_world @ tall_board.pose.bones["MorphRig_OF_Mouth_Center"].head
+    assert abs(eye_r_world.x - (-0.042)) < 0.01, f"Lid_Upper_R X misplaced: {eye_r_world}"
+    assert abs(eye_r_world.z - 1.50) < 0.02, f"Lid_Upper_R Z misplaced (expected ~1.50, not chest/waist): {eye_r_world}"
+    assert abs(eye_l_world.x - 0.042) < 0.01, f"Lid_Upper_L X misplaced: {eye_l_world}"
+    assert abs(eye_l_world.z - 1.50) < 0.02, f"Lid_Upper_L Z misplaced: {eye_l_world}"
+    assert abs(mouth_world.z - 1.44) < 0.01, f"Mouth_Center Z misplaced (expected ~1.44, not knees): {mouth_world}"
+    assert abs(mouth_world.y - (-0.085)) < 0.03, f"Mouth_Center Y pushed too far forward by dress bounds: {mouth_world}"
+    rig_builder.remove_boards_for_mesh(bpy.context, tall_obj)
+    bpy.data.objects.remove(tall_obj, do_unlink=True)
+    bpy.data.meshes.remove(tall_mesh_data)
+
+    # --- 4. Unified Single-Armature Standalone Mode 2 ---
     head_pb.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
     bpy.context.view_layer.update()
-    s_joy = rig_builder.build_facial_board(
+    s_board = rig_builder.build_facial_board(
         bpy.context,
         face_mesh,
         follow_head_bone=True,
@@ -1506,28 +1674,43 @@ def test_board_mode_2_onface_and_joystick():
         merge_into_mmr_rig=False,
         board_mode="MODE_2",
     )
-    assert s_joy.get("morphrig_board_mode") == "MODE_2"
-    onface_name = s_joy.get("morphrig_companion_board", "")
-    s_onface = bpy.data.objects.get(onface_name)
-    assert s_onface is not None and bool(s_onface.get("morphrig_is_onface_rig", False))
-    assert s_onface.constraints.get(rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME) is None
+    assert s_board.get("morphrig_board_mode") == "MODE_2"
+    assert not s_board.name.startswith("MorphRig_Board_MorphRig_Board_"), f"Doubled prefix: {s_board.name}"
+    assert not s_board.get("morphrig_companion_board", ""), "Standalone Mode 2 must NOT create a separate _OnFace armature"
+    assert s_board.data.bones["MorphRig_FaceOverlay_Root"].hide is True
+    assert s_board.data.bones["MorphRig_OF_Mouth_Center"].hide is False
+    sj_root_pb = s_board.pose.bones["MorphRig_Joystick_Root"]
+    so_root_pb = s_board.pose.bones["MorphRig_FaceOverlay_Root"]
+    assert sj_root_pb.custom_shape is not None
+    assert sj_root_pb.custom_shape.name.startswith("WGT_MorphRig_M2_Board_Frame_")
+    assert sj_root_pb.bone.hide_select is False
 
     bpy.context.view_layer.update()
-    sj_rest = s_joy.matrix_world.to_quaternion().copy()
-    so_rest = s_onface.matrix_world.to_quaternion().copy()
+    sj_rest = sj_root_pb.matrix.to_quaternion().copy()
+    so_rest = so_root_pb.matrix.to_quaternion().copy()
+    so_rest_pos = so_root_pb.matrix.translation.copy()
+    head_rest_q = head_pb.matrix.to_quaternion().copy()
+    head_piv = head_pb.head.copy()
     head_pb.rotation_euler = Euler((math.radians(35.0), 0.0, 0.0), "XYZ")
     bpy.context.view_layer.update()
-    sj_angle = math.degrees(sj_rest.rotation_difference(s_joy.matrix_world.to_quaternion()).angle)
-    so_angle = math.degrees(so_rest.rotation_difference(s_onface.matrix_world.to_quaternion()).angle)
+    sj_angle = math.degrees(sj_rest.rotation_difference(sj_root_pb.matrix.to_quaternion()).angle)
+    so_angle = math.degrees(so_rest.rotation_difference(so_root_pb.matrix.to_quaternion()).angle)
+    head_q_delta = head_pb.matrix.to_quaternion() @ head_rest_q.inverted()
+    expected_so_pos = head_piv + (head_q_delta @ (so_rest_pos - head_piv))
+    so_orbit_err = (so_root_pb.matrix.translation - expected_so_pos).length
     assert sj_angle < 1.0, f"Standalone Mode2 joystick should stay upright at 0.0, got {sj_angle:.2f}"
     assert abs(so_angle - 35.0) < 1.0, f"Standalone Mode2 on-face rig MUST follow head rotation (35 deg), got {so_angle:.2f}"
-    assert rig_builder.set_follow_head_rotation(s_onface, 0.0) == 0
+    assert so_orbit_err < 1e-4, f"Standalone Mode2 on-face root MUST orbit rigidly around head pivot, err={so_orbit_err:.6f}"
+
+    # set_follow_head_rotation updates joystick root inside the unified armature
+    assert rig_builder.set_follow_head_rotation(s_board, 0.5) == 1
+    assert abs(sj_root_pb.constraints[rig_builder.FOLLOW_HEAD_ROT_CONSTRAINT_NAME].influence - 0.5) < 1e-6
 
     rig_builder.remove_boards_for_mesh(bpy.context, face_mesh)
     assert not rig_builder.find_all_boards()
     assert not [o for o in bpy.data.objects if o.name.startswith("WGT_MorphRig_M2_")]
     assert not [c for c in bpy.data.collections if c.name.startswith(widget_factory.WIDGET_COLLECTION_PREFIX)]
-    print("[Stage 11] PASS: Board Mode 2 (embedded & standalone), on-face locked to head, cheeks, drivers, KuchiSync, non-collision & clean removal")
+    print("[Stage 11] PASS: Board Mode 2 (embedded & unified standalone), on-face locked to head, cheeks, drivers, KuchiSync, non-collision & clean removal")
 
 
 def run_all():
