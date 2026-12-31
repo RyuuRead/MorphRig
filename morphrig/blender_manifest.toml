@@ -1,4 +1,4 @@
-schema_version = "1.1.0"
+schema_version = "1.0.0"
 id = "morphrig"
 name = "MorphRig"
 version = "1.1.0"

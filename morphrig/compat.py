@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# ASKED AI TO REWRITE THIS CUS IM LAZY
 
 import bpy
 

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import time
 from types import SimpleNamespace
 import bpy
 from bpy.props import (
@@ -26,6 +27,11 @@ _syncing_kuchisync = False
 _syncing_follow_head_rot = False
 _last_scene_sig = None
 _pending_auto_merge = False
+_pending_m2_sync = False
+_pending_m2_sync_boards: set[str] = set()
+_m2_sync_deadline = 0.0
+_cached_m2_names: set[str] = set()
+_cached_m2_counts = None
 
 
 def get_addon_preferences(context=None):
@@ -215,9 +221,15 @@ class MorphRigSettings(bpy.types.PropertyGroup):
         default=False,
         update=_on_kuchisync_passthrough_updated,
     )
+    sync_mode2_live: BoolProperty(
+        name="Live Pose Sync (On-Face <-> Board)",
+        description="Mirror pose-bone edits live between on-face controllers and the external board in Mode 2 while playback is paused",
+        default=True,
+        update=_on_sync_mode2_updated,
+    )
     sync_mode2_controls: BoolProperty(
         name="Sync Keyframes (On-Face <-> Board)",
-        description="Propagate keyframes between on-face controllers and the external board in Mode 2 (live pose mirroring stays active when paused)",
+        description="Propagate keyframes between on-face controllers and the external board in Mode 2",
         default=False,
         update=_on_sync_mode2_updated,
     )
@@ -256,13 +268,53 @@ def _deferred_refresh_panel_category():
 
 
 def _compute_scene_sig(scene):
-    objs = scene.objects
-    last_name = objs[-1].name if len(objs) else ""
-    return (len(objs), len(bpy.data.armatures), last_name)
+    return (len(scene.objects), tuple(a.name for a in bpy.data.armatures))
+
+
+def _refresh_m2_board_cache(scene) -> set[str]:
+    global _cached_m2_names, _cached_m2_counts
+    counts = _compute_scene_sig(scene)
+    if _cached_m2_counts != counts:
+        _cached_m2_names = {
+            obj.name
+            for obj in scene.objects
+            if obj.type == "ARMATURE" and obj.get("morphrig_board_mode") == "MODE_2"
+        }
+        _cached_m2_counts = counts
+    return _cached_m2_names
+
+
+def _invalidate_init_caches() -> None:
+    global _last_scene_sig, _pending_auto_merge, _pending_m2_sync, _m2_sync_deadline
+    global _cached_m2_names, _cached_m2_counts
+    _last_scene_sig = None
+    _pending_auto_merge = False
+    _pending_m2_sync = False
+    _pending_m2_sync_boards.clear()
+    _m2_sync_deadline = 0.0
+    _cached_m2_names = set()
+    _cached_m2_counts = None
+
+
+def _deferred_sync_mode2():
+    global _pending_m2_sync
+    remaining = _m2_sync_deadline - time.monotonic()
+    if remaining > 0.005:
+        return remaining
+    boards_to_sync = set(_pending_m2_sync_boards)
+    _pending_m2_sync_boards.clear()
+    _pending_m2_sync = False
+    ctx = getattr(bpy, "context", None)
+    scene = getattr(ctx, "scene", None) if ctx is not None else None
+    if scene is not None and boards_to_sync:
+        from . import rig_builder
+
+        rig_builder.sync_mode2_controls(scene, target_boards=boards_to_sync)
+    return None
 
 
 def _deferred_auto_merge_into_mmr():
-    global _last_scene_sig, _pending_auto_merge
+    global _last_scene_sig, _pending_auto_merge, _cached_m2_counts
     try:
         ctx = getattr(bpy, "context", None)
         scene = getattr(ctx, "scene", None) if ctx is not None else None
@@ -272,6 +324,7 @@ def _deferred_auto_merge_into_mmr():
 
             rig_builder.merge_standalone_boards_into_mmr(ctx)
             _last_scene_sig = _compute_scene_sig(scene)
+            _cached_m2_counts = None
     finally:
         _pending_auto_merge = False
     return None
@@ -279,32 +332,59 @@ def _deferred_auto_merge_into_mmr():
 
 @bpy.app.handlers.persistent
 def _on_load_post(_dummy=None):
-    global _last_scene_sig, _pending_auto_merge
-    _last_scene_sig = None
-    _pending_auto_merge = False
+    if hasattr(bpy.app, "timers") and bpy.app.timers.is_registered(_deferred_sync_mode2):
+        bpy.app.timers.unregister(_deferred_sync_mode2)
+    _invalidate_init_caches()
+    from . import mmr_bridge, ui_panel
+
+    mmr_bridge.invalidate_mmr_cache()
+    ui_panel.invalidate_ui_board_cache()
+    import sys
+
+    rb = sys.modules.get(f"{__package__}.rig_builder")
+    if rb is not None:
+        rb.invalidate_board_cache()
+        rb.clear_mode2_sync_cache()
 
 
 @bpy.app.handlers.persistent
-def _on_depsgraph_update_post(scene, _depsgraph=None):
-    global _last_scene_sig, _pending_auto_merge
+def _on_depsgraph_update_post(scene, depsgraph=None):
+    global _last_scene_sig, _pending_auto_merge, _pending_m2_sync, _m2_sync_deadline
     if scene is None:
         return
 
     settings = getattr(scene, "morphrig", None)
-    # Fast-path Mode 2 bi-directional live pose-bone sync (always active when paused;
-    # keyframe propagation is gated inside sync_mode2_controls by sync_mode2_controls).
-    screen = getattr(getattr(bpy, "context", None), "screen", None)
-    if screen is None or not bool(getattr(screen, "is_animation_playing", False)):
-        if any(
-            obj.type == "ARMATURE" and obj.get("morphrig_board_mode") == "MODE_2"
-            for obj in scene.objects
-        ):
-            from . import rig_builder
-
-            rig_builder.sync_mode2_controls(scene)
-
     sig = _compute_scene_sig(scene)
-    if sig == _last_scene_sig:
+    counts_changed = sig != _last_scene_sig
+    m2_names = _refresh_m2_board_cache(scene) if (counts_changed or _cached_m2_counts is None) else _cached_m2_names
+
+    # Debounce live GUI sync via timer to avoid a second depsgraph eval per drag tick.
+    if m2_names:
+        live_on = bool(getattr(settings, "sync_mode2_live", True)) if settings is not None else True
+        key_on = bool(getattr(settings, "sync_mode2_controls", False)) if settings is not None else False
+        if live_on or key_on:
+            screen = getattr(getattr(bpy, "context", None), "screen", None)
+            if screen is None or not bool(getattr(screen, "is_animation_playing", False)):
+                if depsgraph is None or bpy.app.background:
+                    from . import rig_builder
+
+                    rig_builder.sync_mode2_controls(scene)
+                else:
+                    dirty_boards = set()
+                    for upd in depsgraph.updates:
+                        uid = getattr(upd, "id", None)
+                        uname = getattr(uid, "name", "")
+                        if uname in m2_names:
+                            dirty_boards.add(uname)
+                    if dirty_boards:
+                        _pending_m2_sync_boards.update(dirty_boards)
+                        _m2_sync_deadline = time.monotonic() + 0.05
+                        if not _pending_m2_sync and hasattr(bpy.app, "timers"):
+                            _pending_m2_sync = True
+                            if not bpy.app.timers.is_registered(_deferred_sync_mode2):
+                                bpy.app.timers.register(_deferred_sync_mode2, first_interval=0.05)
+
+    if not counts_changed:
         return
     _last_scene_sig = sig
 
@@ -325,9 +405,10 @@ def _on_depsgraph_update_post(scene, _depsgraph=None):
             break
 
     if has_standalone and has_candidate_rig and not _pending_auto_merge:
-        if hasattr(bpy.app, "timers") and not bpy.app.timers.is_registered(_deferred_auto_merge_into_mmr):
+        if hasattr(bpy.app, "timers"):
             _pending_auto_merge = True
-            bpy.app.timers.register(_deferred_auto_merge_into_mmr, first_interval=0.15)
+            if not bpy.app.timers.is_registered(_deferred_auto_merge_into_mmr):
+                bpy.app.timers.register(_deferred_auto_merge_into_mmr, first_interval=0.15)
 
 
 def register():
@@ -354,12 +435,13 @@ def unregister():
             bpy.app.timers.unregister(_deferred_refresh_panel_category)
         if bpy.app.timers.is_registered(_deferred_auto_merge_into_mmr):
             bpy.app.timers.unregister(_deferred_auto_merge_into_mmr)
+        if bpy.app.timers.is_registered(_deferred_sync_mode2):
+            bpy.app.timers.unregister(_deferred_sync_mode2)
     if _on_depsgraph_update_post in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(_on_depsgraph_update_post)
     if _on_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_on_load_post)
-    _last_scene_sig = None
-    _pending_auto_merge = False
+    _invalidate_init_caches()
 
     from . import mmr_bridge, ui_panel
 

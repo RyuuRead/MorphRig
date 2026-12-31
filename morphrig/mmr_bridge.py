@@ -34,7 +34,7 @@ def is_morphrig_board_object(obj: Optional[bpy.types.Object]) -> bool:
 
 
 def _make_mmr_poll_guard(orig_poll):
-    # Blender 4.4 bpy_class_call requires Operator.poll to declare strictly (cls, context).
+    # Blender 4.4 bpy_class_call requires Operator.poll to declare strictly (cls, context). Meh, still ok.
     @classmethod
     def _guarded_poll(cls, context):
         view_layer = getattr(context, "view_layer", None)
@@ -206,7 +206,7 @@ def _iter_layer_collections(
         for child in getattr(lc, "children", ()):
             stack.append(child)
 
-
+#   Thanks to Chinese model for recommend me to use this format for entire script. Easier to debug. Especially "getattr".
 def _find_armature_for_object(obj: Optional[bpy.types.Object]) -> Optional[bpy.types.Object]:
     if obj is None:
         return None
@@ -458,7 +458,7 @@ def _find_companion_mmr_rig(
 
     return None
 
-
+#   ugh boring
 def find_face_mesh_for_armature(
     arm_obj: Optional[bpy.types.Object],
     scene: Optional[bpy.types.Scene] = None,
@@ -522,8 +522,48 @@ def find_face_mesh_for_armature(
     return best_mesh
 
 
+_mmr_info_cache: dict = {}
+_legacy_hidden_cache: dict = {}
+
+
+def invalidate_mmr_cache() -> None:
+    _mmr_info_cache.clear()
+    _legacy_hidden_cache.clear()
+
+
+def _is_obj_alive(obj) -> bool:
+    if obj is None:
+        return False
+    try:
+        obj.name
+    except ReferenceError:
+        return False
+    return True
+
+
 def detect_mmr_rig_info(mesh_obj: Optional[bpy.types.Object]) -> MMRContextInfo:
     scene = getattr(bpy.context, "scene", None)
+    scene_name = scene.name if scene is not None else ""
+    obj_count = len(scene.objects) if scene is not None else 0
+    arm_names = tuple(a.name for a in bpy.data.armatures)
+    mesh_name = mesh_obj.name if _is_obj_alive(mesh_obj) else ""
+    cache_key = (mesh_name, scene_name, obj_count, arm_names)
+
+    cached = _mmr_info_cache.get(cache_key)
+    if cached is not None and (cached.armature is None or _is_obj_alive(cached.armature)):
+        return cached
+
+    info = _detect_mmr_rig_info_uncached(mesh_obj, scene)
+    if len(_mmr_info_cache) > 64:
+        _mmr_info_cache.clear()
+    _mmr_info_cache[cache_key] = info
+    return info
+
+
+def _detect_mmr_rig_info_uncached(
+    mesh_obj: Optional[bpy.types.Object],
+    scene,
+) -> MMRContextInfo:
     arm_obj = _find_armature_for_object(mesh_obj)
     if arm_obj is None:
         has_emoji = _has_legacy_emoji_object(scene) or bool(_find_legacy_emoji_collections(scene))
@@ -596,12 +636,30 @@ def _resolve_target_armature(
                 return obj
     return None
 
-
+#   Gotta ask AI to write the next shit till end.
 def is_legacy_emoji_rig_hidden(
     context: Optional[bpy.types.Context],
     armature_obj: Optional[bpy.types.Object] = None,
 ) -> bool:
     scene = getattr(context, "scene", None) if context is not None else getattr(bpy.context, "scene", None)
+    arm_name = armature_obj.name if _is_obj_alive(armature_obj) else ""
+    active_obj = getattr(context, "active_object", None) if context is not None else None
+    active_name = active_obj.name if _is_obj_alive(active_obj) else ""
+    settings = getattr(scene, "morphrig", None) if scene is not None else None
+    tmesh = getattr(settings, "target_mesh", None) if settings is not None else None
+    tmesh_name = tmesh.name if _is_obj_alive(tmesh) else ""
+    cache_key = (
+        arm_name,
+        tmesh_name,
+        active_name,
+        scene.name if scene is not None else "",
+        len(scene.objects) if scene is not None else 0,
+        tuple(a.name for a in bpy.data.armatures),
+    )
+    cached = _legacy_hidden_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     arm_obj = _resolve_target_armature(context, armature_obj)
 
     states: list[bool] = []
@@ -633,9 +691,11 @@ def is_legacy_emoji_rig_hidden(
             coll_hidden = coll_hidden or bool(getattr(lc, "hide_viewport", False))
         states.append(coll_hidden)
 
-    if not states:
-        return False
-    return all(states)
+    result = False if not states else all(states)
+    if len(_legacy_hidden_cache) > 64:
+        _legacy_hidden_cache.clear()
+    _legacy_hidden_cache[cache_key] = result
+    return result
 
 
 def toggle_mmr_emoji_rig(
@@ -682,4 +742,5 @@ def toggle_mmr_emoji_rig(
         if lc is not None:
             lc.hide_viewport = target_hide
 
+    invalidate_mmr_cache()
     return target_hide

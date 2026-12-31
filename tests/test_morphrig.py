@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Simple Test is made by AI Agent. targeting headless blender test (4.4.3 Goo Engine, Latest 4.5 LTS, and Latest 5.2 LTS)
 
 import ast
 import json
@@ -1499,7 +1500,8 @@ def test_board_mode_2_onface_and_joystick():
     assert abs(face_mesh.data.shape_keys.key_blocks[a_binding["shape_key"]].value - 1.0) < 0.05
     assert abs(face_mesh.data.shape_keys.key_blocks[i_binding["shape_key"]].value - 1.0) < 0.05
 
-    # Sync Keyframes toggle MUST default to False (paused) so user edits never fight keyframes.
+    # Live Pose Sync defaults to True; Sync Keyframes defaults to False.
+    assert bpy.context.scene.morphrig.sync_mode2_live is True
     assert bpy.context.scene.morphrig.sync_mode2_controls is False
 
     # Bi-directional live sync test (max(...) driver = zero doubling + depsgraph sync + keyframe propagation)
@@ -1521,7 +1523,21 @@ def test_board_mode_2_onface_and_joystick():
         joy_eyes_pb.location.y = 0.0
         of_lid_pb.location.y = 0.0
 
-        # When toggle is OFF, live pose mirroring MUST still work, but keyframe propagation must NOT.
+        # State 1: both Live Pose Sync and Sync Keyframes OFF -> no mirroring at all.
+        bpy.context.scene.morphrig.sync_mode2_live = False
+        bpy.context.scene.morphrig.sync_mode2_controls = False
+        rig_builder.clear_mode2_sync_cache()
+        morphrig._on_depsgraph_update_post(bpy.context.scene)
+        of_lid_pb.location.y = 0.4 * of_blink["travel"] * of_blink["direction"]
+        morphrig._on_depsgraph_update_post(bpy.context.scene)
+        assert abs(joy_eyes_pb.location.y) < 1e-5, (
+            "Live mirroring must stay inactive when both sync_mode2_live and sync_mode2_controls are False"
+        )
+        of_lid_pb.location.y = 0.0
+
+        # State 2: Live Pose Sync ON, Sync Keyframes OFF -> mirrors pose, no keyframe propagation.
+        bpy.context.scene.morphrig.sync_mode2_live = True
+        bpy.context.scene.morphrig.sync_mode2_controls = False
         bpy.context.scene.frame_set(3)
         rig_builder.clear_mode2_sync_cache()
         morphrig._on_depsgraph_update_post(bpy.context.scene)
@@ -1531,13 +1547,13 @@ def test_board_mode_2_onface_and_joystick():
         bpy.context.view_layer.update()
         expected_joy_off = 0.4 * joy_blink["travel"] * joy_blink["direction"]
         assert abs(joy_eyes_pb.location.y - expected_joy_off) < 1e-4, (
-            f"Expected live sync to {expected_joy_off} even when keyframe sync is False, got {joy_eyes_pb.location.y}"
+            f"Expected live sync to {expected_joy_off} when sync_mode2_live is True, got {joy_eyes_pb.location.y}"
         )
         assert not rig_builder._bone_has_location_keyframe(rig_arm, "MorphRig_Joy_Eyes", 1, 3.0), (
             "Keyframe propagation must stay inactive when sync_mode2_controls is False"
         )
 
-        # Reset and enable toggle -> baseline clears cleanly with zero jump.
+        # Reset and enable State 3 (both ON) -> baseline clears cleanly with zero jump.
         rig_builder.clear_board_keyframes(rig_arm)
         of_lid_pb.location.y = 0.0
         joy_eyes_pb.location.y = 0.0
@@ -1580,13 +1596,25 @@ def test_board_mode_2_onface_and_joystick():
             )
             preset1_pb.location.y = 0.0
 
-        # Reset to 0.0 and turn toggle back OFF
+        # Reset to 0.0 and verify operator coupling before restoring defaults.
         joy_eyes_pb.location.y = 0.0
         morphrig._on_depsgraph_update_post(bpy.context.scene)
         bpy.context.view_layer.update()
         assert abs(of_lid_pb.location.y) < 1e-4
         assert abs(face_mesh.data.shape_keys.key_blocks["まばたき"].value) < 0.05
         rig_builder.clear_board_keyframes(rig_arm)
+
+        bpy.context.scene.morphrig.sync_mode2_live = True
+        bpy.context.scene.morphrig.sync_mode2_controls = True
+        bpy.ops.morphrig.toggle_mode2_live_sync()
+        assert bpy.context.scene.morphrig.sync_mode2_live is False
+        assert bpy.context.scene.morphrig.sync_mode2_controls is False
+
+        bpy.ops.morphrig.toggle_mode2_sync()
+        assert bpy.context.scene.morphrig.sync_mode2_controls is True
+        assert bpy.context.scene.morphrig.sync_mode2_live is True
+
+        bpy.context.scene.morphrig.sync_mode2_live = True
         bpy.context.scene.morphrig.sync_mode2_controls = False
 
     # Compound multi-shape-key Quick Presets (8 presets) + procedural icon widgets
@@ -1641,15 +1669,38 @@ def test_board_mode_2_onface_and_joystick():
     assert ov_80["num_cols"] == 4, f"Expected strictly 4 cols for 80 keys, got {ov_80['num_cols']}"
     assert ov_80["min_z"] < 0.0, f"Expected 80-key 4-col bank to extend slightly below 0.0, got {ov_80['min_z']}"
 
-    # Overflow frame bones must use rectangular track box widgets and slider bones must use shared icon cap widgets
-    ov_frame_pb = next(pb for pb in rig_arm.pose.bones if pb.name.startswith("MorphRig_Frame_Extra_"))
-    ov_sld_pb = next(pb for pb in rig_arm.pose.bones if pb.name.startswith("MorphRig_Sld_Extra_"))
-    assert ov_frame_pb.custom_shape is not None and "_Overflow_Track" in ov_frame_pb.custom_shape.name
-    assert len(ov_frame_pb.custom_shape.data.vertices) == 4
+    # P3: All static Mode 2 joystick & overflow track frames must be merged into
+    # WGT_MorphRig_M2_Board_Frame_* (zero static MorphRig_Frame_* bones), while
+    # overflow slider handles keep shared icon cap widgets with wire_width == 2.0.
+    static_frame_bones = [pb.name for pb in rig_arm.pose.bones if pb.name.startswith("MorphRig_Frame_")]
+    assert not static_frame_bones, f"Static Mode 2 frame bones should be merged into board frame: {static_frame_bones}"
+    ov_sld_bones = [pb for pb in rig_arm.pose.bones if pb.name.startswith("MorphRig_Sld_Extra_")]
+    assert ov_sld_bones, "Expected overflow slider bones"
+    ov_sld_pb = ov_sld_bones[0]
     assert ov_sld_pb.custom_shape is not None and "_Cap_" in ov_sld_pb.custom_shape.name
     assert ov_sld_pb.custom_shape.data.vertices and len(ov_sld_pb.custom_shape.data.vertices) >= 9
     if hasattr(ov_sld_pb, "custom_shape_wire_width"):
         assert abs(ov_sld_pb.custom_shape_wire_width - 2.0) < 1e-4
+
+    merged_frame_wgt = joy_root_pb.custom_shape
+    assert merged_frame_wgt is not None and merged_frame_wgt.name.startswith("WGT_MorphRig_M2_Board_Frame_")
+    # Outer border (4) + 3 quad boxes (24) + 3 mouth tracks (6) + corner box (10) + 4 verts per overflow track
+    expected_min_verts = 4 + 24 + 6 + 10 + 4 * len(ov_sld_bones)
+    assert len(merged_frame_wgt.data.vertices) == expected_min_verts, (
+        f"Expected {expected_min_verts} merged frame verts, got {len(merged_frame_wgt.data.vertices)}"
+    )
+
+    # P1/P2: Pre-compiled sync table, target_boards filter, and MMR/UI cache invalidation
+    compiled_tbl = rig_builder._get_compiled_m2_sync_table(rig_arm)
+    assert compiled_tbl is not None and len(compiled_tbl[2]) >= 1
+    assert rig_builder.sync_mode2_controls(bpy.context.scene, target_boards={rig_arm.name}) == 0
+    info_a = morphrig.mmr_bridge.detect_mmr_rig_info(face_mesh)
+    info_b = morphrig.mmr_bridge.detect_mmr_rig_info(face_mesh)
+    assert info_a is info_b, "detect_mmr_rig_info should return cached result on repeat calls"
+    morphrig.mmr_bridge.invalidate_mmr_cache()
+    info_c = morphrig.mmr_bridge.detect_mmr_rig_info(face_mesh)
+    assert info_c is not info_a, "invalidate_mmr_cache should force fresh detection"
+    assert morphrig.ui_panel._find_board_in_scene(bpy.context, face_mesh) == rig_arm
 
     # KuchiSync passthrough releases & rebinds Mode 2 vowel keys
     vowel_keys = json.loads(rig_arm["morphrig_vowel_keys"])
@@ -1713,6 +1764,27 @@ def test_board_mode_2_onface_and_joystick():
     if ov_plan["items"]:
         min_needed = ov_plan["travel"] + ov_plan["label_pad"] + ov_plan["est_label_w"] + ov_plan["diamond_r"]
         assert ov_plan["col_step"] > min_needed, f"Overflow col_step {ov_plan['col_step']} <= needed {min_needed}"
+
+    # Round-trip Detach from MMR rig -> standalone (preserving pose) -> re-Merge into MMR rig
+    test_fader_name = "MorphRig_Joy_Mouth" if "MorphRig_Joy_Mouth" in rig_arm.pose.bones else None
+    saved_val = 0.015
+    if test_fader_name is not None:
+        rig_arm.pose.bones[test_fader_name].location.y = saved_val
+        bpy.context.view_layer.update()
+    bpy.context.scene.morphrig.target_mesh = face_mesh
+    bpy.context.scene.morphrig.merge_into_mmr_rig = True
+    assert bpy.ops.morphrig.detach_from_mmr() == {"FINISHED"}
+    assert bpy.context.scene.morphrig.merge_into_mmr_rig is False
+    detached_board = rig_builder.find_board_for_mesh(bpy.context, face_mesh)
+    assert detached_board is not None and detached_board != rig_arm
+    assert not bool(detached_board.get("morphrig_embedded", False))
+    assert detached_board.get("morphrig_board_mode") == "MODE_2"
+    assert not any(b.name.startswith("MorphRig_") for b in rig_arm.data.bones)
+    if test_fader_name is not None and test_fader_name in detached_board.pose.bones:
+        assert abs(float(detached_board.pose.bones[test_fader_name].location.y) - saved_val) < 1e-4
+    assert bpy.ops.morphrig.merge_into_mmr() == {"FINISHED"}
+    remerged_board = rig_builder.find_board_for_mesh(bpy.context, face_mesh)
+    assert remerged_board == rig_arm and bool(remerged_board.get("morphrig_embedded", False))
 
     # Clean removal audit (zero orphans, zero morphrig_* props, MMR intact)
     assert rig_builder.remove_facial_board(bpy.context, rig_arm) is True

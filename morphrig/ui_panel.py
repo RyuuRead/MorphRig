@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# No Pic challenge. wish me luck
 
 from typing import Optional
 
@@ -50,6 +51,23 @@ def _resolve_target_mesh(
     return None
 
 
+_ui_board_cache: dict = {}
+
+
+def invalidate_ui_board_cache() -> None:
+    _ui_board_cache.clear()
+
+
+def _is_obj_alive(obj) -> bool:
+    if obj is None:
+        return False
+    try:
+        obj.name
+    except ReferenceError:
+        return False
+    return True
+
+
 def _find_board_in_scene(
     context: bpy.types.Context,
     target_mesh: Optional[bpy.types.Object] = None,
@@ -69,6 +87,14 @@ def _find_board_in_scene(
     if scene is None:
         return None
     target_name = target_mesh.name if target_mesh is not None else ""
+    cache_key = (scene.name, target_name, len(scene.objects), len(bpy.data.armatures))
+    if cache_key in _ui_board_cache:
+        cached = _ui_board_cache[cache_key]
+        if cached is None:
+            return None
+        if _is_obj_alive(cached) and cached.get("morphrig_target_mesh") is not None:
+            if not target_name or cached.get("morphrig_target_mesh", "") == target_name:
+                return cached
     matched_primary = None
     matched_mouth = None
     fallback_primary = None
@@ -99,7 +125,11 @@ def _find_board_in_scene(
                 fallback_primary = obj
             elif is_mouth and fallback_mouth is None:
                 fallback_mouth = obj
-    return matched_primary or matched_mouth or fallback_primary or fallback_mouth
+    found = matched_primary or matched_mouth or fallback_primary or fallback_mouth
+    if len(_ui_board_cache) > 32:
+        _ui_board_cache.clear()
+    _ui_board_cache[cache_key] = found
+    return found
 
 
 def _set_kuchisync_flag(settings, value: bool) -> None:
@@ -235,7 +265,7 @@ class MORPHRIG_OT_generate_board(bpy.types.Operator):
         )
         return {"FINISHED"}
 
-
+#   FUCK! ALMOST FORGOT FOR MY OTHER ADDON COMPATIBILITY
 class MORPHRIG_OT_toggle_kuchisync(bpy.types.Operator):
     bl_idname = "morphrig.toggle_kuchisync"
     bl_label = "KuchiSync passthrough (release vowel drivers)"
@@ -271,11 +301,31 @@ class MORPHRIG_OT_toggle_kuchisync(bpy.types.Operator):
         )
         return {"FINISHED"}
 
+#   live sync rig for mode 2
+class MORPHRIG_OT_toggle_mode2_live_sync(bpy.types.Operator):
+    bl_idname = "morphrig.toggle_mode2_live_sync"
+    bl_label = "Live Pose Sync (On-Face <-> Board)"
+    bl_description = "Toggle live visual pose mirroring between on-face controllers and the external board"
+    bl_options = {"REGISTER", "UNDO"}
 
+    def execute(self, context: bpy.types.Context):
+        settings = getattr(context.scene, "morphrig", None)
+        if settings is None:
+            self.report({"WARNING"}, "MorphRig scene settings are unavailable.")
+            return {"CANCELLED"}
+        new_state = not bool(settings.sync_mode2_live)
+        settings.sync_mode2_live = new_state
+        if not new_state and bool(settings.sync_mode2_controls):
+            settings.sync_mode2_controls = False
+        status_text = "enabled" if new_state else "paused"
+        self.report({"INFO"}, f"Mode 2 Live Pose Sync {status_text}.")
+        return {"FINISHED"}
+
+#   Toggle button
 class MORPHRIG_OT_toggle_mode2_sync(bpy.types.Operator):
     bl_idname = "morphrig.toggle_mode2_sync"
     bl_label = "Sync Keyframes (On-Face <-> Board)"
-    bl_description = "Toggle automatic keyframe propagation between on-face controllers and the external board (live visual sync stays active)"
+    bl_description = "Toggle automatic keyframe propagation between on-face controllers and the external board"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context: bpy.types.Context):
@@ -285,6 +335,8 @@ class MORPHRIG_OT_toggle_mode2_sync(bpy.types.Operator):
             return {"CANCELLED"}
         new_state = not bool(settings.sync_mode2_controls)
         settings.sync_mode2_controls = new_state
+        if new_state and not bool(settings.sync_mode2_live):
+            settings.sync_mode2_live = True
         status_text = "enabled" if new_state else "paused"
         self.report({"INFO"}, f"Mode 2 Sync Keyframes {status_text}.")
         return {"FINISHED"}
@@ -415,7 +467,7 @@ class MORPHRIG_OT_rebuild_board(bpy.types.Operator):
         self.report({"INFO"}, f"Rebuilt facial board '{board.name}'.")
         return {"FINISHED"}
 
-
+#   Purge Everything
 class MORPHRIG_OT_remove_board(bpy.types.Operator):
     bl_idname = "morphrig.remove_board"
     bl_label = "Remove facial board"
@@ -454,7 +506,7 @@ class MORPHRIG_OT_remove_board(bpy.types.Operator):
         )
         return {"FINISHED"}
 
-
+#   I don't think this is needed but I'm gonna write it anyway
 class MORPHRIG_OT_toggle_legacy_mmr_emoji(bpy.types.Operator):
     bl_idname = "morphrig.toggle_legacy_mmr_emoji"
     bl_label = "Toggle legacy MMR emoji rig"
@@ -471,7 +523,7 @@ class MORPHRIG_OT_toggle_legacy_mmr_emoji(bpy.types.Operator):
         self.report({"INFO"}, f"{state_label} legacy MMR emoji rig.")
         return {"FINISHED"}
 
-
+#   MERGE
 class MORPHRIG_OT_merge_into_mmr(bpy.types.Operator):
     bl_idname = "morphrig.merge_into_mmr"
     bl_label = "Merge board into MMR rig"
@@ -506,7 +558,46 @@ class MORPHRIG_OT_merge_into_mmr(bpy.types.Operator):
         self.report({"INFO"}, f"Merged facial board controls into '{target_name}'.")
         return {"FINISHED"}
 
+#   Idk. Recommended by AI.
+class MORPHRIG_OT_detach_from_mmr(bpy.types.Operator):
+    bl_idname = "morphrig.detach_from_mmr"
+    bl_label = "Detach from MMR rig"
+    bl_description = "Convert an embedded MorphRig facial board back into a standalone armature (reduces rig/physics evaluation cascade)"
+    bl_options = {"REGISTER", "UNDO"}
 
+    def execute(self, context: bpy.types.Context):
+        settings = getattr(context.scene, "morphrig", None)
+        if settings is not None:
+            # Prevent _on_depsgraph_update_post auto-merge from re-embedding on the next tick.
+            settings.merge_into_mmr_rig = False
+
+        from . import rig_builder
+
+        target_mesh = _resolve_target_mesh(context, auto_assign=False)
+        detached = rig_builder.detach_embedded_boards_from_mmr(context, target_mesh)
+        if not detached and target_mesh is not None:
+            detached = rig_builder.detach_embedded_boards_from_mmr(context, None)
+        if not detached:
+            self.report(
+                {"WARNING"},
+                "No embedded facial board found to detach.",
+            )
+            return {"CANCELLED"}
+
+        if settings is not None:
+            settings.merge_into_mmr_rig = False
+
+        primary = detached[0]
+        if "morphrig_kuchisync_passthrough" in primary:
+            _set_kuchisync_flag(
+                settings,
+                bool(primary.get("morphrig_kuchisync_passthrough", False)),
+            )
+
+        self.report({"INFO"}, f"Detached facial board into standalone '{primary.name}'.")
+        return {"FINISHED"}
+
+# Main panel, yay (hell)
 class MORPHRIG_PT_main_panel(bpy.types.Panel):
     bl_idname = "VIEW3D_PT_morphrig_main"
     bl_label = "MorphRig facial board"
@@ -691,6 +782,11 @@ class MORPHRIG_PT_main_panel(bpy.types.Panel):
                     text=f"Embedded in: {active_board.name}",
                     icon=safe_icon("LINKED"),
                 )
+                box3.row().operator(
+                    "morphrig.detach_from_mmr",
+                    text="Detach from MMR rig",
+                    icon=safe_icon("UNLINKED"),
+                )
             elif (
                 mmr_info.is_mmr_rig
                 and mmr_bridge.is_final_mmr_controller_rig(mmr_info.armature)
@@ -712,13 +808,19 @@ class MORPHRIG_PT_main_panel(bpy.types.Panel):
             )
 
             if active_board.get("morphrig_board_mode") == "MODE_2":
+                live_on = bool(settings.sync_mode2_live)
                 sync_on = bool(settings.sync_mode2_controls)
-                sync_icon = safe_icon("UV_SYNC_SELECT" if sync_on else "UNLINKED")
-                sync_row = box3.row()
+                sync_row = box3.row(align=True)
+                sync_row.operator(
+                    "morphrig.toggle_mode2_live_sync",
+                    text="Live Pose Sync",
+                    icon=safe_icon("LINKED" if live_on else "UNLINKED"),
+                    depress=live_on,
+                )
                 sync_row.operator(
                     "morphrig.toggle_mode2_sync",
-                    text="Sync Keyframes (On-Face <-> Board)",
-                    icon=sync_icon,
+                    text="Sync Keyframes",
+                    icon=safe_icon("UV_SYNC_SELECT" if sync_on else "KEY_DEHLT"),
                     depress=sync_on,
                 )
 
@@ -758,6 +860,7 @@ _OPERATOR_CLASSES = (
     MORPHRIG_OT_scan_shape_keys,
     MORPHRIG_OT_generate_board,
     MORPHRIG_OT_toggle_kuchisync,
+    MORPHRIG_OT_toggle_mode2_live_sync,
     MORPHRIG_OT_toggle_mode2_sync,
     MORPHRIG_OT_reset_sliders,
     MORPHRIG_OT_key_all_sliders,
@@ -766,6 +869,7 @@ _OPERATOR_CLASSES = (
     MORPHRIG_OT_remove_board,
     MORPHRIG_OT_toggle_legacy_mmr_emoji,
     MORPHRIG_OT_merge_into_mmr,
+    MORPHRIG_OT_detach_from_mmr,
 )
 
 

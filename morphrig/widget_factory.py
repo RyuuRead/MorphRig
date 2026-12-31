@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Created in Blender first then asked AI Agent to replicate it into python.
+# Meaning im just debugging it and asked for revision if something went wrong.
 """Procedural bone widget meshes and merged 3D text labels for the facial board.
 
 Widgets are authored in bone-local X-Y space; Board_Root and Mouth Rig bones use
@@ -511,6 +513,7 @@ def create_m2_preset_icon_pill_widget(
     h = float(height) * 0.34
     w = min(float(width) * 0.30, h * 1.9)
 
+#   Let AI Cook Here!
     if icon_type == "smile":
         # Happy ^ ^ eyes + 5-segment upward smile arc
         _add_polyline(verts, edges, [(-w * 0.65, h * 0.2), (-w * 0.38, h * 0.7), (-w * 0.12, h * 0.2)])
@@ -618,7 +621,7 @@ def create_m2_of_mouth_rect_widget(
     edges = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5)]
     return _create_wire_object(name, verts, edges, [], collection)
 
-
+# aelah kontol ribed banget asuk
 def create_m2_overflow_track_box_widget(
     name: str,
     travel: float,
@@ -638,6 +641,97 @@ def create_m2_overflow_track_box_widget(
         (x0, hh, 0.0),
     ]
     edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
+def create_m2_merged_board_frame_widget(
+    name: str,
+    min_x: float,
+    min_y: float,
+    max_x: float,
+    max_y: float,
+    m: dict,
+    overflow: dict,
+    collection,
+) -> bpy.types.Object:
+    verts = [
+        (min_x, min_y, 0.0),
+        (max_x, min_y, 0.0),
+        (max_x, max_y, 0.0),
+        (min_x, max_y, 0.0),
+    ]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+
+    def _add_quad_grid(cx: float, cy: float, size: float) -> None:
+        h = float(size) * 0.5
+        b = len(verts)
+        verts.extend([
+            (cx - h, cy - h, 0.0),
+            (cx + h, cy - h, 0.0),
+            (cx + h, cy + h, 0.0),
+            (cx - h, cy + h, 0.0),
+            (cx, cy - h, 0.0),
+            (cx, cy + h, 0.0),
+            (cx - h, cy, 0.0),
+            (cx + h, cy, 0.0),
+        ])
+        edges.extend([
+            (b, b + 1), (b + 1, b + 2), (b + 2, b + 3), (b + 3, b),
+            (b + 4, b + 5), (b + 6, b + 7),
+        ])
+
+    _add_quad_grid(*m["brow_pos"], m["small_box"])
+    _add_quad_grid(*m["eye_pos"], m["small_box"])
+    _add_quad_grid(*m["mouth_pos"], m["mouth_box"])
+
+    sx = float(m["slider_x"])
+    st = float(m["slider_travel"])
+    for sy in m["slider_ys"]:
+        b = len(verts)
+        verts.extend([(sx, float(sy), 0.0), (sx + st, float(sy), 0.0)])
+        edges.append((b, b + 1))
+
+    ccx, ccy = m["corner_pos"]
+    hw = float(m["corner_w"]) * 0.5
+    hh = float(m["corner_h"]) * 0.5
+    div = float(m["corner_w"]) * 0.25
+    b = len(verts)
+    verts.extend([
+        (ccx - hw, ccy - hh, 0.0),
+        (ccx + hw, ccy - hh, 0.0),
+        (ccx + hw, ccy + hh, 0.0),
+        (ccx - hw, ccy + hh, 0.0),
+        (ccx - hw, ccy, 0.0),
+        (ccx + hw, ccy, 0.0),
+        (ccx - div, ccy - hh, 0.0),
+        (ccx - div, ccy + hh, 0.0),
+        (ccx + div, ccy - hh, 0.0),
+        (ccx + div, ccy + hh, 0.0),
+    ])
+    edges.extend([
+        (b, b + 1), (b + 1, b + 2), (b + 2, b + 3), (b + 3, b),
+        (b + 4, b + 5), (b + 6, b + 7), (b + 8, b + 9),
+    ])
+
+    ov_items = overflow.get("items") or ()
+    if ov_items:
+        ov_travel = float(overflow.get("travel", 0.034))
+        half_cap = float(overflow.get("cap_size", 0.014)) * 0.52
+        hh_ov = float(overflow.get("track_h", 0.0155)) * 0.5
+        for item in ov_items:
+            ix = float(item["x"])
+            iy = float(item["y"])
+            x0 = ix - half_cap
+            x1 = ix + ov_travel + half_cap
+            b = len(verts)
+            verts.extend([
+                (x0, iy - hh_ov, 0.0),
+                (x1, iy - hh_ov, 0.0),
+                (x1, iy + hh_ov, 0.0),
+                (x0, iy + hh_ov, 0.0),
+            ])
+            edges.extend([(b, b + 1), (b + 1, b + 2), (b + 2, b + 3), (b + 3, b)])
+
     return _create_wire_object(name, verts, edges, [], collection)
 
 

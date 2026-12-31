@@ -7,13 +7,14 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
+#   Just mapping.
 ROW_ORDER = ("Eyebrows", "Eyes", "Lips", "Vowels", "Emotes", "Extra")
 _ROW_INDEX = {name: idx for idx, name in enumerate(ROW_ORDER)}
 _SEPARATOR_PREFIXES = ("-" * 3, "=" * 3, "*" * 3, "_" * 3)
 _TRAILING_KANJI_SIDE_NUM_RE = re.compile(r"^(.+?)(右|左)(\d+)$")
 _INFIX_SIDE_RE = re.compile(r"^(.+?)(?:[_.\- ](right|left|r|l)[_.\- ])(.+)$")
 
-
+#   Yeah i need this
 @dataclass
 class ControlSlot:
     row: str
@@ -36,7 +37,7 @@ class PairedControlGroup:
     def is_paired(self) -> bool:
         return self.right_slot is not None and self.left_slot is not None
 
-
+# The legendary Chinese model method
 def normalize_shape_key_name(raw_name: str) -> str:
     if not raw_name:
         return ""
@@ -58,7 +59,7 @@ def is_ignored_shape_key(index: int, raw_name: str) -> bool:
         return True
     return False
 
-
+#   Mapping again
 def extract_laterality(norm_name: str) -> tuple[str, str]:
     norm = normalize_shape_key_name(norm_name)
     if not norm:
@@ -132,7 +133,7 @@ def extract_laterality(norm_name: str) -> tuple[str, str]:
 
     return (norm, "")
 
-
+#   I dont wanna map it manually, so I asked AI there
 _RAW_SEMANTIC_ENTRIES: tuple[tuple[str, str, int, tuple[str, ...]], ...] = (
     ("Eyebrows", "Happy", 10, ("にこり", "brow_happy")),
     ("Eyebrows", "Angry", 20, ("怒り", "怒った", "brow_angry")),
@@ -221,7 +222,7 @@ _RAW_SEMANTIC_ENTRIES: tuple[tuple[str, str, int, tuple[str, ...]], ...] = (
     ("Emotes", "Gloom Lines", 92, ("黑线", "黒線", "gloom_lines")),
     ("Emotes", "Persist", 93, ("永続", "persist")),
     ("Emotes", "Serious Alt", 94, ("真面目衣",)),
-)
+)   # Ou shi thats a lot of mapped shape key
 
 
 def _build_semantic_dict() -> dict[str, tuple[str, str, int]]:
@@ -351,10 +352,7 @@ def scan_mesh_shape_keys(
 
     slots.sort(key=lambda s: (_ROW_INDEX.get(s.row, len(ROW_ORDER)), s.priority))
 
-    # Auto-disambiguate any duplicate (row, display_label, side) so no two sliders
-    # on the same board ever share an identical label. Strip trailing " <int>" so
-    # collisions on "Smile 2" become "Smile 3" instead of "Smile 2 2".
-    _trailing_num_re = re.compile(r"^(.*?)\s+\d+$")
+    # Anti Duplicate
     taken: dict[tuple[str, str], set[str]] = {}
     for slot in slots:
         bucket = taken.setdefault((slot.row, slot.side), set())

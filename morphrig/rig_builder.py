@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Facial board layout, armature construction, drivers and board maintenance."""
+# More AI used on mode 2. Skip it if you dont wanna use it. Report bug? go open PR on the repo.
 
 from contextlib import contextmanager
 import json
@@ -13,6 +14,7 @@ from . import compat, mmr_bridge, semantic_mapper, widget_factory
 from .semantic_mapper import ROW_ORDER, ControlSlot, PairedControlGroup
 from .widget_factory import TextLabelSpec
 
+# Started pack lol.
 BOARD_PREFIX = "MorphRig_Board_"
 BOARD_ROOT_NAME = "Board_Root"
 EMBEDDED_FACE_ROOT_NAME = "MorphRig_Face_Root"
@@ -63,7 +65,7 @@ _KUCHISYNC_MOUTH_KEYS = frozenset(
     semantic_mapper.normalize_shape_key_name(key) for key in ("ワ", "ワ1", "ワ2", "口")
 )
 
-
+#   Alright, dataclasses. Maybe I'll need it later
 @dataclass
 class FaderPlacement:
     row: str
@@ -88,7 +90,8 @@ class BoardLayout:
     faders: list = field(default_factory=list)
     labels: list = field(default_factory=list)
 
-
+#   LLM said this format would work better
+#   So I tried to replicate it
 def _ordered_rows(grouped: Mapping[str, Sequence[PairedControlGroup]]) -> list:
     rows = [row for row in ROW_ORDER if grouped.get(row)]
     rows.extend(row for row in grouped if row not in ROW_ORDER and grouped.get(row))
@@ -123,14 +126,13 @@ def _split_section_lanes(items: list) -> tuple[list, list, int]:
     right_items = items[left_count:]
     return left_items, right_items, max(len(left_items), len(right_items))
 
-
+#   Struggling a bit here
 def calculate_board_layout(
     grouped: Mapping[str, Sequence[PairedControlGroup]],
     scale: float = 1.0,
     track_height: float = 0.12,
     base_font: Optional[float] = None,
 ) -> BoardLayout:
-    """Lay out categories top to bottom with two side-by-side slider lanes per section."""
     slot_size = base_font if base_font is not None else 0.0105 * scale
     header_size = 1.28 * slot_size if base_font is not None else 0.0135 * scale
     row_pitch = 0.016 * scale
@@ -263,7 +265,7 @@ def _resolve_target_mesh(board_armature, target_mesh=None):
         return target_mesh
     return bpy.data.objects.get(board_armature.get("morphrig_target_mesh", ""))
 
-
+#   Started getting used to it. It actually good
 def _fader_names(board_armature) -> list:
     fader_map = _load_json(board_armature, "morphrig_fader_map", {})
     if fader_map:
@@ -310,10 +312,9 @@ def _set_object_mode(context, obj, mode: str) -> None:
     with context.temp_override(**_view3d_override(context, obj)):
         bpy.ops.object.mode_set(mode=mode)
 
-
+#   Never tried this. Maybe I'll ask AI to fix it later if something went wrong (AI count on this block: 0)
 @contextmanager
 def _edit_armature_context(context, board):
-    # Temporarily unhide if needed so VIEW_3D mode_set.poll() always has a valid active object.
     was_hide_viewport = bool(getattr(board, "hide_viewport", False))
     was_hide_temp = bool(board.hide_get()) if hasattr(board, "hide_get") else False
     if was_hide_viewport:
@@ -430,7 +431,6 @@ def find_board_for_mesh(context, target_mesh=None) -> Optional[bpy.types.Object]
 
 
 def remove_boards_for_mesh(context, target_mesh=None) -> int:
-    """Remove all facial boards bound to target_mesh and return the count removed."""
     removed = 0
     for board in find_boards_for_mesh(context, target_mesh):
         if remove_facial_board(context, board):
@@ -515,7 +515,7 @@ def _apply_follow_head_rotation_constraint(
         rot_con.inverse_matrix = target_in_owner.inverted_safe()
     rot_con.influence = _clamp_influence(rotation_influence)
 
-    # COPY_LOCATION at head_tail=0.0 snaps the pivot bone to the head origin in WORLD space.
+    # COPY_LOCATION at head_tail=0.0 snaps the pivot bone to the head origin in WORLD space so it wont go away like my online friend
     loc_con = constraints.new("COPY_LOCATION")
     loc_con.name = FOLLOW_HEAD_LOC_CONSTRAINT_NAME
     loc_con.target = target_arm
@@ -534,7 +534,7 @@ def _parent_to_bone_keep_world(
     bone_name: str,
     follow_head_rotation: float = 1.0,
 ) -> None:
-    # Bone parenting attaches at the bone tail, so the inverse includes the length offset.
+    # Bone parenting attaches at the bone tail, so the inverse includes the length offset (i think)
     context.view_layer.update()
     depsgraph = context.evaluated_depsgraph_get()
     arm_eval = parent_arm.evaluated_get(depsgraph)
@@ -552,8 +552,6 @@ def _parent_to_bone_keep_world(
     child.matrix_parent_inverse = parent_matrix.inverted_safe()
     child.matrix_basis = world
 
-    # Use a world-space LIMIT_ROTATION constraint (inverted influence) to keep
-    # the standalone board upright while preserving BONE parenting.
     existing = child.constraints.get(FOLLOW_HEAD_ROT_CONSTRAINT_NAME)
     if existing is not None:
         child.constraints.remove(existing)
@@ -713,7 +711,7 @@ def _bind_face_sliders_pose(
 
     return fader_map, driver_bindings
 
-
+#   This one? i'll leave it to AI Agent
 def _bind_mouth_joystick_pose(
     board,
     target_mesh,
@@ -1490,7 +1488,7 @@ def _build_embedded_mmr_rig(
 
     return embed_arm
 
-
+#   I HAVE TO IMPROVE IT | This is Mapping and Helper
 def _m2_pick_slot(
     slots: Sequence[ControlSlot],
     row: str,
@@ -1542,7 +1540,7 @@ def _m2_pick_any_unused(
                     return slot
     return None
 
-
+#   Hope this format wont give me random crash anymore. Or I have to ASK AI AGAIN
 def _m2_detect_cheek_slots(target_mesh, slots: Sequence[ControlSlot]) -> list:
     cheek_slots = [s for s in slots if semantic_mapper.is_cheek_slot(s)]
     if cheek_slots:
@@ -1611,7 +1609,7 @@ def _m2_bind_control(
     )
     return True
 
-
+#   I can't do anything here
 def _plan_mode2_metrics(scale: float) -> dict:
     s = float(scale)
     small_box = 0.068 * s
@@ -1694,24 +1692,13 @@ def _mode2_create_widgets(
     of_scale: Optional[float] = None,
     overflow_travel: Optional[float] = None,
 ) -> dict:
-    import math
-
     s = m["scale"]
     fs = s if of_scale is None else float(of_scale)
-    ov_travel = m["slider_travel"] if overflow_travel is None else float(overflow_travel)
     prefix = f"WGT_MorphRig_M2_{char_name}_"
     widgets = {
-        "quad_small": widget_factory.create_m2_quad_box_widget(f"{prefix}QuadSmall", m["small_box"], widget_coll),
-        "quad_mouth": widget_factory.create_m2_quad_box_widget(f"{prefix}QuadMouth", m["mouth_box"], widget_coll),
-        "slider_track": widget_factory.create_m2_mouth_slider_track_widget(f"{prefix}SliderTrack", m["slider_travel"], widget_coll),
-        "overflow_track": widget_factory.create_m2_mouth_slider_track_widget(f"{prefix}OverflowTrack", ov_travel, widget_coll),
-        "overflow_diamond": widget_factory.create_m2_diamond_widget(f"{prefix}OverflowDiamond", m["diamond_r"] * 0.68, widget_coll),
-        "corner_box": widget_factory.create_m2_corner_box_widget(f"{prefix}CornerBox", m["corner_w"], m["corner_h"], widget_coll),
         "diamond": widget_factory.create_m2_diamond_widget(f"{prefix}Diamond", m["diamond_r"], widget_coll),
         "diamond_ring": widget_factory.create_m2_diamond_ring_widget(f"{prefix}DiamondRing", m["diamond_r"], m["ring_r"], widget_coll),
         "dot": widget_factory.create_m2_dot_widget(f"{prefix}Dot", m["dot_r"], widget_coll),
-        "of_brow_r": widget_factory.create_m2_onface_brow_widget(f"{prefix}OFBrow_R", 0.041 * fs, 0.009 * fs, "R", widget_coll),
-        "of_brow_l": widget_factory.create_m2_onface_brow_widget(f"{prefix}OFBrow_L", 0.041 * fs, 0.009 * fs, "L", widget_coll),
         "of_brow_frame": widget_factory.create_m2_of_brow_frame_widget(f"{prefix}OFBrowFrame", 0.046 * fs, 0.015 * fs, widget_coll),
         "of_arrow_box": widget_factory.create_m2_of_arrow_box_widget(f"{prefix}OFArrowBox", 0.0095 * fs, widget_coll),
         "of_circle_cross": widget_factory.create_m2_of_circle_cross_widget(f"{prefix}OFCircleCross", 0.0052 * fs, widget_coll),
@@ -1730,11 +1717,6 @@ def _mode2_create_widgets(
         "of_preset_starry": widget_factory.create_m2_preset_icon_pill_widget(f"{prefix}OFPresetStarry", 0.021 * fs, 0.010 * fs, "starry", widget_coll),
         "of_mouth_rect": widget_factory.create_m2_of_mouth_rect_widget(f"{prefix}OFMouthRect", 0.019 * fs, 0.010 * fs, widget_coll),
         "of_jaw_arc": widget_factory.create_m2_of_jaw_arc_widget(f"{prefix}OFJawArc", 0.052 * fs, 0.012 * fs, widget_coll),
-        "of_circle": widget_factory.create_m2_onface_circle_widget(f"{prefix}OFCircle", 0.0045 * fs, widget_coll),
-        "of_eye_r": widget_factory.create_m2_onface_eye_widget(f"{prefix}OFEye_R", 0.031 * fs, 0.014 * fs, "R", widget_coll),
-        "of_eye_l": widget_factory.create_m2_onface_eye_widget(f"{prefix}OFEye_L", 0.031 * fs, 0.014 * fs, "L", widget_coll),
-        "of_nose": widget_factory.create_m2_onface_nose_widget(f"{prefix}OFNose", 0.015 * fs, 0.006 * fs, widget_coll),
-        "of_mouth": widget_factory.create_m2_onface_mouth_widget(f"{prefix}OFMouth", 0.061 * fs, 0.014 * fs, widget_coll),
     }
     if has_cheeks:
         widgets["of_cheek"] = widget_factory.create_m2_onface_cheek_widget(f"{prefix}OFCheek", 0.011 * fs, 0.010 * fs, widget_coll)
@@ -1938,7 +1920,7 @@ def _detect_mode2_face_landmarks(
     lid_upper_l_w = Vector((eye_l_w.x, eye_l_w.y - lid_front_pad, eye_l_w.z + lid_off_z))
     lid_lower_l_w = Vector((eye_l_w.x, eye_l_w.y - lid_front_pad, eye_l_w.z - lid_off_z))
 
-    # Mouth corners & jaw arc
+    # Mouth corners & jaw arc (easiest among them hell yeah)
     corner_dx = inter_eye_dist * 0.34
     mouth_corner_r_w = Vector((mouth_w.x - corner_dx, mouth_w.y, mouth_w.z))
     mouth_corner_l_w = Vector((mouth_w.x + corner_dx, mouth_w.y, mouth_w.z))
@@ -2210,14 +2192,8 @@ def _plan_mode2_overflow_bank(slots: Sequence[ControlSlot], used_keys: set, m: d
         "max_z": max_z,
     }
 
-
+# Lemme try what the AI recommended to me
 def _hide_unbound_onface_bones(armature, onface_names: dict, bindings_by_key: dict) -> None:
-    """Hide any on-face control bone that drives zero shape keys.
-
-    For Brow_Master_L/R, keep visible if either it or any of its In/Mid/Out
-    children is bound; otherwise hide it too so faces with no brow shape keys
-    (e.g. ZZZ rigs) stay clean.
-    """
     bound_of = {
         bname
         for sources in bindings_by_key.values()
@@ -2249,7 +2225,7 @@ def _hide_unbound_onface_bones(armature, onface_names: dict, bindings_by_key: di
         else:
             pb.bone.hide = bname not in bound_of
 
-
+#   Dynamic Limits | So the board doesn't go all the way from China to America
 def _apply_mode2_dynamic_onface_limits(armature, onface_names: dict, bindings_by_key: dict) -> None:
     """Lock unused axes and clamp dead travel directions on every MorphRig_OF_* bone."""
     bone_axes: dict[str, dict] = {}
@@ -2304,18 +2280,19 @@ def _apply_mode2_dynamic_onface_limits(armature, onface_names: dict, bindings_by
 
 
 def _create_m2_outer_board_frame(char_name: str, m: dict, overflow: dict, widget_coll):
-    """Create a selectable outer rectangular wire frame wrapping Mode 2 side board + overflow bank."""
     pad = 0.022 * m["scale"]
     min_x = -pad
     max_x = max(m["total_w"], float(overflow.get("max_x", m["total_w"]))) + pad
     min_z = min(0.0, float(overflow.get("min_z", 0.0))) - pad
     max_z = max(m["total_h"], float(overflow.get("max_z", m["total_h"]))) + pad
-    return widget_factory.create_board_frame_widget(
+    return widget_factory.create_m2_merged_board_frame_widget(
         f"WGT_MorphRig_M2_Board_Frame_{char_name}",
         min_x,
         min_z,
         max_x,
         max_z,
+        m,
+        overflow,
         widget_coll,
     )
 
@@ -2519,7 +2496,8 @@ def _mode2_bind_all_controls(
             bindings_by_key, of_bindings, of_fader_map, pal,
         )
 
-    # --- External Joystick Board (1:1 primary assignments; overflow bank handles the rest) ---
+    # The Beginning of another HELL. aight stop wasting time and start typing.
+    # External Joystick Board (1:1 primary assignments; overflow bank handles the rest)
     b_brow = joy_names["joy_eyebrows"]
     _reg_joy(b_brow, _m2_pick_slot(slots, "Eyebrows", ("Up", "Happy"), used_keys), "LOC_Y", small_h, 1.0, "THEME04")
     _reg_joy(b_brow, _m2_pick_slot(slots, "Eyebrows", ("Down", "Serious"), used_keys), "LOC_Y", small_h, -1.0, "THEME04")
@@ -2563,9 +2541,9 @@ def _mode2_bind_all_controls(
         _reg_joy(b_corner, _m2_pick_slot(slots, "Lips", ("Wide",), used_keys, side=side_code), "LOC_X", corner_ch, 1.0, "THEME04")
         _reg_joy(b_corner, _m2_pick_slot(slots, "Lips", ("Narrow", "Narrow 2"), used_keys, side=side_code), "LOC_X", corner_ch, -1.0, "THEME04")
 
-    # --- Complex On-Face Rig (dual-mode additive sources sharing keys with external board) ---
+    # Complex On-Face Rig (dual-mode additive sources sharing keys with external board)
     for side_code, s_low in (("R", "r"), ("L", "l")):
-        # Brow Master (purple frame)
+        # Brow Master (I'll just make it purple)
         bm = onface_names[f"brow_master_{s_low}"]
         _reg_of(bm, _mode2_pick_any_slot(slots, "Eyebrows", ("Up", "Happy"), side=side_code), "LOC_Y", of_travel, 1.0, "THEME06")
         _reg_of(bm, _mode2_pick_any_slot(slots, "Eyebrows", ("Down", "Serious"), side=side_code), "LOC_Y", of_travel, -1.0, "THEME06")
@@ -2585,7 +2563,7 @@ def _mode2_bind_all_controls(
         _reg_of(bout, _mode2_pick_any_slot(slots, "Eyebrows", ("Sad", "Sad 2"), side=side_code), "LOC_Y", of_travel, -1.0, "THEME04")
         _reg_of(bout, _mode2_pick_any_slot(slots, "Eyebrows", ("Happy", "Up"), side=side_code), "LOC_Y", of_travel, 1.0, "THEME04")
 
-        # Eyelids (upper & lower chevrons; NO eye goggle/rings)
+        # Eyelids (upper & lower chevrons)
         lu = onface_names[f"lid_upper_{s_low}"]
         blink_slot = _mode2_pick_any_slot(slots, "Eyes", ("Wink", "Wink 2"), side=side_code, allow_bilateral_fallback=False)
         if blink_slot is None:
@@ -2629,6 +2607,7 @@ def _mode2_bind_all_controls(
     _reg_of(onface_names["jaw"], jaw_slot, "LOC_Y", of_travel, -1.0, "THEME09")
 
     # Under-chin compound quick expression preset pills (yellow)
+    # UGH FINALLY
     for idx, preset in enumerate(preset_slots, start=1):
         pkey = f"preset_{idx}"
         if pkey in onface_names:
@@ -2637,7 +2616,7 @@ def _mode2_bind_all_controls(
 
     return joy_bindings, joy_fader_map, of_bindings, of_fader_map, used_keys, bindings_by_key
 
-
+#   Main builder (embed). I mean, this format is ok tho. getting used to it!
 def _build_mode2_embedded(
     context,
     target_mesh,
@@ -2689,7 +2668,6 @@ def _build_mode2_embedded(
 
     owned_bones = []
     root_bones = []
-    frame_names = {}
     joy_names = {}
     onface_names = {}
     owned_collections = []
@@ -2719,6 +2697,7 @@ def _build_mode2_embedded(
 
             # 2-Bone Pivot: hidden MorphRig_Joystick_Pivot sits at head origin and orbits
             # the unshifted MorphRig_Joystick_Root (and overflow bank) cleanly around the head.
+            # And how TF the AI failed to do this task
             joy_pivot_eb = None
             if head_eb is not None:
                 joy_pivot_name, joy_pivot_eb = _add_bone(
@@ -2740,15 +2719,7 @@ def _build_mode2_embedded(
             joy_root.use_inherit_rotation = joy_pivot_eb is not None
             root_bones.append(joy_root_name)
 
-            # Frame guides
-            frame_names["eyebrows"], _ = _add_bone("MorphRig_Frame_Eyebrows", _local_pt(adj_joy_origin, *m["brow_pos"]), joy_root)
-            frame_names["eyes"], _ = _add_bone("MorphRig_Frame_Eyes", _local_pt(adj_joy_origin, *m["eye_pos"]), joy_root)
-            frame_names["mouth"], _ = _add_bone("MorphRig_Frame_Mouth", _local_pt(adj_joy_origin, *m["mouth_pos"]), joy_root)
-            for idx, sy in enumerate(m["slider_ys"], start=1):
-                frame_names[f"sld_{idx}"], _ = _add_bone(f"MorphRig_Frame_Sld_{idx}", _local_pt(adj_joy_origin, m["slider_x"], sy), joy_root)
-            frame_names["corner"], _ = _add_bone("MorphRig_Frame_Corner", _local_pt(adj_joy_origin, *m["corner_pos"]), joy_root)
-
-            # Joystick controls
+            # Joystick controls (static frame boxes merged into WGT_MorphRig_M2_Board_Frame_*)
             joy_names["joy_eyebrows"], _ = _add_bone("MorphRig_Joy_Eyebrows", _local_pt(adj_joy_origin, *m["brow_pos"]), joy_root)
             joy_names["joy_eyes"], _ = _add_bone("MorphRig_Joy_Eyes", _local_pt(adj_joy_origin, *m["eye_pos"]), joy_root)
             joy_names["joy_upper_dot"], _ = _add_bone("MorphRig_Joy_UpperDot", _local_pt(adj_joy_origin, *m["upper_dot_pos"]), joy_root)
@@ -2833,28 +2804,7 @@ def _build_mode2_embedded(
         of_root_pb.bone.hide = True
         _assign_visible_collection(embed_arm.data, of_root_pb, M2_ONFACE_COLLECTION, "DEFAULT", owned_collections)
 
-        # Configure frames
-        frame_widget_map = {
-            "eyebrows": widgets["quad_small"],
-            "eyes": widgets["quad_small"],
-            "mouth": widgets["quad_mouth"],
-            "sld_1": widgets["slider_track"],
-            "sld_2": widgets["slider_track"],
-            "sld_3": widgets["slider_track"],
-            "corner": widgets["corner_box"],
-        }
-        for key, bname in frame_names.items():
-            pb = pose_bones[bname]
-            pb.custom_shape = frame_widget_map[key]
-            compat.set_custom_shape_wire_width(pb, 2.0)
-            pb.use_custom_shape_bone_size = False
-            pb.lock_location = (True, True, True)
-            pb.lock_rotation = (True, True, True)
-            pb.lock_scale = (True, True, True)
-            pb.bone.hide_select = True
-            _assign_visible_collection(embed_arm.data, pb, M2_BOARD_COLLECTION, "DEFAULT", owned_collections)
-
-        # Configure joystick controls
+        # Configure joystick controls (static box guides live on joy_root merged frame)
         sh = m["small_h"]
         mh = m["mouth_h"]
         ch = m["corner_ch"]
@@ -2938,17 +2888,6 @@ def _build_mode2_embedded(
                 adj_joy_origin = joy_origin_local
                 for item in overflow_items:
                     pt = adj_joy_origin + (item["x"] * local_scale) * axis_x + (item["y"] * local_scale) * axis_z
-                    fname = _unique_name(item["frame_name"], used_names)
-                    feb = edit_bones.new(fname)
-                    feb.head = pt
-                    feb.tail = pt + joy_len * axis_z
-                    feb.align_roll(axis_front)
-                    feb.parent = joy_root_eb
-                    feb.use_connect = False
-                    feb.use_deform = False
-                    owned_bones.append(fname)
-                    item["actual_frame"] = fname
-
                     sname = _unique_name(item["raw_name"], used_names)
                     seb = edit_bones.new(sname)
                     seb.head = pt
@@ -2960,28 +2899,10 @@ def _build_mode2_embedded(
                     owned_bones.append(sname)
                     item["actual_bone"] = sname
 
-            overflow_track_wgt = widget_factory.create_m2_overflow_track_box_widget(
-                f"WGT_MorphRig_M2_{char_name}_Overflow_Track",
-                overflow_travel,
-                overflow["track_h"],
-                overflow["cap_size"],
-                widget_coll,
-            )
-            widgets["overflow_track_box"] = overflow_track_wgt
             cap_cache = {}
             _set_object_mode(context, embed_arm, "POSE")
             pose_bones = embed_arm.pose.bones
             for item in overflow_items:
-                fpb = pose_bones[item["actual_frame"]]
-                fpb.custom_shape = overflow_track_wgt
-                compat.set_custom_shape_wire_width(fpb, 2.0)
-                fpb.use_custom_shape_bone_size = False
-                fpb.lock_location = (True, True, True)
-                fpb.lock_rotation = (True, True, True)
-                fpb.lock_scale = (True, True, True)
-                fpb.bone.hide_select = True
-                _assign_visible_collection(embed_arm.data, fpb, M2_BOARD_COLLECTION, "DEFAULT", owned_collections)
-
                 itype = item.get("icon_type", "default")
                 cap_wgt = cap_cache.get(itype)
                 if cap_wgt is None:
@@ -3021,7 +2942,7 @@ def _build_mode2_embedded(
                 ):
                     used_keys.add(item["slot"].shape_key_name)
 
-        # Bind every shape key once with all its additive sources (dual-mode)
+        # Binding (again)
         for sk_name, sources in bindings_by_key.items():
             compat.bind_multi_fader_driver(target_mesh, sk_name, sources)
 
@@ -3054,6 +2975,7 @@ def _build_mode2_embedded(
             target_collection=embed_arm.users_collection[0] if embed_arm.users_collection else context.scene.collection,
             label_color=(1.0, 1.0, 1.0, 1.0),
             material_name=widget_factory.LABEL_MAT_FACE,
+            resolution_u=1,
         )
         label_objs.append(label_obj)
 
@@ -3094,7 +3016,7 @@ def _build_mode2_embedded(
                 _remove_object_with_mesh(obj)
         raise
 
-
+# Main builder (Standalone)
 def _build_mode2_standalone(
     context,
     target_mesh,
@@ -3150,7 +3072,6 @@ def _build_mode2_standalone(
         head_pivot_world = head_rest_world.translation.copy()
 
     joy_names = {}
-    frame_names = {}
     onface_names = {}
     label_objs = []
     joy_len = 0.03 * m["scale"]
@@ -3200,12 +3121,6 @@ def _build_mode2_standalone(
 
             root_name, root_eb = _add_jbone("MorphRig_Joystick_Root", 0.0, 0.0, joy_pivot_eb, 0.05 * m["scale"])
             root_eb.use_inherit_rotation = joy_pivot_eb is not None
-            frame_names["eyebrows"], _ = _add_jbone("MorphRig_Frame_Eyebrows", *m["brow_pos"], root_eb)
-            frame_names["eyes"], _ = _add_jbone("MorphRig_Frame_Eyes", *m["eye_pos"], root_eb)
-            frame_names["mouth"], _ = _add_jbone("MorphRig_Frame_Mouth", *m["mouth_pos"], root_eb)
-            for idx, sy in enumerate(m["slider_ys"], start=1):
-                frame_names[f"sld_{idx}"], _ = _add_jbone(f"MorphRig_Frame_Sld_{idx}", m["slider_x"], sy, root_eb)
-            frame_names["corner"], _ = _add_jbone("MorphRig_Frame_Corner", *m["corner_pos"], root_eb)
 
             joy_names["joy_eyebrows"], _ = _add_jbone("MorphRig_Joy_Eyebrows", *m["brow_pos"], root_eb)
             joy_names["joy_eyes"], _ = _add_jbone("MorphRig_Joy_Eyes", *m["eye_pos"], root_eb)
@@ -3252,25 +3167,6 @@ def _build_mode2_standalone(
         _set_object_mode(context, board, "POSE")
         pb_root = board.pose.bones[root_name]
         compat.assign_bone_to_collection(board.data, pb_root, M2_BOARD_COLLECTION, "THEME09")
-        frame_widget_map = {
-            "eyebrows": widgets["quad_small"],
-            "eyes": widgets["quad_small"],
-            "mouth": widgets["quad_mouth"],
-            "sld_1": widgets["slider_track"],
-            "sld_2": widgets["slider_track"],
-            "sld_3": widgets["slider_track"],
-            "corner": widgets["corner_box"],
-        }
-        for key, bname in frame_names.items():
-            pb = board.pose.bones[bname]
-            pb.custom_shape = frame_widget_map[key]
-            compat.set_custom_shape_wire_width(pb, 2.0)
-            pb.use_custom_shape_bone_size = False
-            pb.lock_location = (True, True, True)
-            pb.lock_rotation = (True, True, True)
-            pb.lock_scale = (True, True, True)
-            pb.bone.hide_select = True
-            compat.assign_bone_to_collection(board.data, pb, M2_BOARD_COLLECTION, "DEFAULT")
 
         sh = m["small_h"]
         mh = m["mouth_h"]
@@ -3378,16 +3274,6 @@ def _build_mode2_standalone(
                 root_eb = edit_bones.get(root_name)
                 for item in overflow_items:
                     pt = joy_origin + Vector((item["x"], 0.0, item["y"]))
-                    fname = _unique_name(item["frame_name"], used)
-                    feb = edit_bones.new(fname)
-                    feb.head = pt
-                    feb.tail = pt + Vector((0.0, 0.0, joy_len))
-                    feb.align_roll(Vector((0.0, -1.0, 0.0)))
-                    feb.parent = root_eb
-                    feb.use_connect = False
-                    feb.use_deform = False
-                    item["actual_frame"] = fname
-
                     sname = _unique_name(item["raw_name"], used)
                     seb = edit_bones.new(sname)
                     seb.head = pt
@@ -3398,27 +3284,9 @@ def _build_mode2_standalone(
                     seb.use_deform = False
                     item["actual_bone"] = sname
 
-            overflow_track_wgt = widget_factory.create_m2_overflow_track_box_widget(
-                f"WGT_MorphRig_M2_{char_name}_Overflow_Track",
-                overflow_travel,
-                overflow["track_h"],
-                overflow["cap_size"],
-                widget_coll,
-            )
-            widgets["overflow_track_box"] = overflow_track_wgt
             cap_cache = {}
             _set_object_mode(context, board, "POSE")
             for item in overflow_items:
-                fpb = board.pose.bones[item["actual_frame"]]
-                fpb.custom_shape = overflow_track_wgt
-                compat.set_custom_shape_wire_width(fpb, 2.0)
-                fpb.use_custom_shape_bone_size = False
-                fpb.lock_location = (True, True, True)
-                fpb.lock_rotation = (True, True, True)
-                fpb.lock_scale = (True, True, True)
-                fpb.bone.hide_select = True
-                compat.assign_bone_to_collection(board.data, fpb, M2_BOARD_COLLECTION, "DEFAULT")
-
                 itype = item.get("icon_type", "default")
                 cap_wgt = cap_cache.get(itype)
                 if cap_wgt is None:
@@ -3485,6 +3353,7 @@ def _build_mode2_standalone(
             target_collection=board.users_collection[0] if board.users_collection else context.scene.collection,
             label_color=(1.0, 1.0, 1.0, 1.0),
             material_name=widget_factory.LABEL_MAT_FACE,
+            resolution_u=1,
         )
         label_objs.append(label_obj)
 
@@ -3622,6 +3491,7 @@ def build_facial_board(
             if prev_active is embed_arm and prev_mode == "POSE":
                 _select_board_only(context, embed_arm)
                 _set_object_mode(context, embed_arm, "POSE")
+            invalidate_board_cache()
             context.view_layer.update()
             return result
         result = _build_mode2_standalone(
@@ -3640,6 +3510,7 @@ def build_facial_board(
             build_options,
             follow_head_rotation=follow_head_rotation,
         )
+        invalidate_board_cache()
         context.view_layer.update()
         return result
 
@@ -3668,6 +3539,7 @@ def build_facial_board(
         if prev_active is embed_arm and prev_mode == "POSE":
             _select_board_only(context, embed_arm)
             _set_object_mode(context, embed_arm, "POSE")
+        invalidate_board_cache()
         context.view_layer.update()
         return result
 
@@ -3753,12 +3625,13 @@ def build_facial_board(
                         follow_head_rotation=follow_head_rotation,
                     )
 
+    invalidate_board_cache()
     context.view_layer.update()
     return created_boards[0]
 
-
+#   If uhh.. MMR present, merge it
 def merge_standalone_boards_into_mmr(context, target_mesh=None) -> list:
-    """Embed existing standalone facial boards into their detected final MMR rigs."""
+    mmr_bridge.invalidate_mmr_cache()
     standalone = [
         board
         for board in find_all_boards()
@@ -3805,10 +3678,191 @@ def merge_standalone_boards_into_mmr(context, target_mesh=None) -> list:
     return merged
 
 
+def detach_embedded_boards_from_mmr(context, target_mesh=None) -> list:
+    invalidate_board_cache()
+    embedded = [
+        board
+        for board in find_all_boards()
+        if bool(board.get("morphrig_embedded", False))
+        and (target_mesh is None or board.get("morphrig_target_mesh") == target_mesh.name)
+    ]
+    if not embedded:
+        return []
+
+    detached = []
+    for board in sorted(embedded, key=_board_sort_key):
+        mesh_name = board.get("morphrig_target_mesh", "")
+        if not mesh_name:
+            continue
+        mesh = bpy.data.objects.get(mesh_name)
+        if mesh is None or mesh.type != "MESH" or mesh.data is None or mesh.data.shape_keys is None:
+            continue
+        build_opts = _load_json(board, "morphrig_build_options", {})
+        was_passthrough = bool(board.get("morphrig_kuchisync_passthrough", False))
+        saved_locs = {}
+        if getattr(board, "pose", None) is not None:
+            for name in _fader_names(board):
+                pb = board.pose.bones.get(name)
+                if pb is not None:
+                    saved_locs[name] = tuple(pb.location)
+
+        standalone_arm = build_facial_board(
+            context,
+            mesh,
+            follow_head_bone=bool(build_opts.get("follow_head_bone", True)),
+            follow_head_rotation=float(build_opts.get("follow_head_rotation", 1.0)),
+            include_emotes=bool(build_opts.get("include_emotes", True)),
+            include_unmapped=bool(build_opts.get("include_unmapped", False)),
+            board_scale=float(build_opts.get("board_scale", 1.0)),
+            track_height=float(build_opts.get("track_height", 0.12)),
+            separate_mouth_board=bool(build_opts.get("separate_mouth_board", True)),
+            merge_into_mmr_rig=False,
+            board_mode=str(build_opts.get("board_mode", "MODE_1")),
+        )
+        if was_passthrough:
+            set_kuchisync_passthrough(standalone_arm, mesh, enabled=True)
+        if saved_locs:
+            for comp_board in _companion_boards(standalone_arm):
+                if getattr(comp_board, "pose", None) is None:
+                    continue
+                for name, loc in saved_locs.items():
+                    pb = comp_board.pose.bones.get(name)
+                    if pb is not None:
+                        pb.location = loc
+        clear_mode2_sync_cache()
+        if getattr(context, "view_layer", None) is not None:
+            context.view_layer.update()
+        if standalone_arm not in detached:
+            detached.append(standalone_arm)
+    return detached
+
+
 _m2_sync_cache: dict = {}
 _m2_bindings_cache: dict[tuple[str, str], list] = {}
 _syncing_mode2 = False
 _AXIS_TO_INDEX = {"LOC_X": 0, "LOC_Y": 1, "LOC_Z": 2}
+
+
+_board_cache_sig = None
+_cached_m2_board_names: set[str] = set()
+
+
+def invalidate_board_cache() -> None:
+    global _board_cache_sig
+    _board_cache_sig = None
+    _cached_m2_board_names.clear()
+    mmr_bridge.invalidate_mmr_cache()
+    import sys
+
+    pkg = __package__ or "morphrig"
+    ui_mod = sys.modules.get(f"{pkg}.ui_panel")
+    if ui_mod is not None and hasattr(ui_mod, "invalidate_ui_board_cache"):
+        ui_mod.invalidate_ui_board_cache()
+    init_mod = sys.modules.get(pkg)
+    if init_mod is not None and hasattr(init_mod, "_invalidate_init_caches"):
+        init_mod._invalidate_init_caches()
+
+
+def _get_cached_mode2_boards(scene, target_boards=None) -> list:
+    global _board_cache_sig
+    if target_boards is not None:
+        result = []
+        for b in target_boards:
+            obj = bpy.data.objects.get(b) if isinstance(b, str) else b
+            if (
+                _is_alive(obj)
+                and obj.type == "ARMATURE"
+                and obj.get("morphrig_board_mode") == "MODE_2"
+                and getattr(obj, "pose", None) is not None
+            ):
+                result.append(obj)
+        return result
+
+    sig = (scene.name, len(scene.objects), len(bpy.data.armatures))
+    if _board_cache_sig != sig:
+        _cached_m2_board_names.clear()
+        for obj in scene.objects:
+            if (
+                obj.type == "ARMATURE"
+                and obj.get("morphrig_board_mode") == "MODE_2"
+                and getattr(obj, "pose", None) is not None
+            ):
+                _cached_m2_board_names.add(obj.name)
+        _board_cache_sig = sig
+
+    boards = []
+    for name in list(_cached_m2_board_names):
+        obj = bpy.data.objects.get(name)
+        if (
+            _is_alive(obj)
+            and obj.type == "ARMATURE"
+            and obj.get("morphrig_board_mode") == "MODE_2"
+            and getattr(obj, "pose", None) is not None
+        ):
+            boards.append(obj)
+        else:
+            _cached_m2_board_names.discard(name)
+    return boards
+
+
+def _get_compiled_m2_sync_table(board):
+    mesh_name = board.get("morphrig_target_mesh", "")
+    raw_bindings = board.get("morphrig_driver_bindings", "")
+    if not mesh_name or not raw_bindings:
+        return None
+    cache_key = (board.name, raw_bindings)
+    compiled = _m2_bindings_cache.get(cache_key)
+    if compiled is not None:
+        return compiled
+
+    try:
+        parsed = json.loads(raw_bindings)
+        bindings = parsed if isinstance(parsed, list) else []
+    except (TypeError, ValueError):
+        bindings = []
+
+    stale_b = [k for k in _m2_bindings_cache if k[0] == board.name and k != cache_key]
+    for k in stale_b:
+        del _m2_bindings_cache[k]
+
+    raw_groups: dict[str, list] = {}
+    all_entries = []
+    for entry in bindings:
+        bname = entry.get("bone", "")
+        if not bname or bname.startswith("MorphRig_OF_Preset_"):
+            continue
+        sk_name = entry.get("shape_key", "")
+        axis = entry.get("axis", "LOC_Y")
+        axis_idx = _AXIS_TO_INDEX.get(axis)
+        if not sk_name or axis_idx is None:
+            continue
+        rec = (
+            bname,
+            axis,
+            axis_idx,
+            float(entry.get("travel", 0.05)),
+            float(entry.get("direction", 1.0)),
+        )
+        raw_groups.setdefault(sk_name, []).append(rec)
+        all_entries.append((mesh_name, sk_name, rec))
+
+    # Pre-compiled single-board multi-source groups (len >= 2) and unique channels
+    multi_groups = []
+    seen_ch = set()
+    multi_channels = []
+    for sk_name, recs in raw_groups.items():
+        if len(recs) < 2:
+            continue
+        multi_groups.append((sk_name, tuple(recs)))
+        for bname, axis, axis_idx, _tr, _dr in recs:
+            ch = (bname, axis)
+            if ch not in seen_ch:
+                seen_ch.add(ch)
+                multi_channels.append((bname, axis, axis_idx))
+
+    compiled = (mesh_name, tuple(multi_channels), tuple(multi_groups), tuple(all_entries))
+    _m2_bindings_cache[cache_key] = compiled
+    return compiled
 
 
 def clear_mode2_sync_cache(board_name: Optional[str] = None) -> None:
@@ -3828,9 +3882,24 @@ def _bone_has_location_keyframe(board_armature, bone_name: str, axis_idx: int, f
     anim_data = getattr(board_armature, "animation_data", None)
     if anim_data is None or anim_data.action is None:
         return False
-    paths = (f'pose.bones["{bone_name}"].location', f"pose.bones['{bone_name}'].location")
+    action = anim_data.action
     frame_f = float(frame)
-    for fc in compat.iter_action_fcurves(anim_data.action):
+    path_dbl = f'pose.bones["{bone_name}"].location'
+
+    # C hash lookup. So it ran ULTRA FAST
+    legacy_fcurves = getattr(action, "fcurves", None)
+    if legacy_fcurves is not None and hasattr(legacy_fcurves, "find"):
+        fc = legacy_fcurves.find(path_dbl, index=int(axis_idx))
+        if fc is None:
+            fc = legacy_fcurves.find(f"pose.bones['{bone_name}'].location", index=int(axis_idx))
+        if fc is not None:
+            for kp in fc.keyframe_points:
+                if abs(float(kp.co[0]) - frame_f) < 1e-3:
+                    return True
+            return False
+
+    paths = (path_dbl, f"pose.bones['{bone_name}'].location")
+    for fc in compat.iter_action_fcurves(action):
         if fc.data_path in paths and int(getattr(fc, "array_index", -1)) == int(axis_idx):
             for kp in fc.keyframe_points:
                 if abs(float(kp.co[0]) - frame_f) < 1e-3:
@@ -3838,97 +3907,157 @@ def _bone_has_location_keyframe(board_armature, bone_name: str, axis_idx: int, f
     return False
 
 
-def sync_mode2_controls(scene) -> int:
+def sync_mode2_controls(scene, target_boards=None) -> int:
     """Bi-directionally sync Mode 2 on-face and external board pose-bone values.
 
-    Live pose mirroring always runs when animation playback is paused.
-    Keyframe propagation onto synced peer bones runs only when
-    scene.morphrig.sync_mode2_controls is True and either Auto-Keying is active
-    or the source bone already has a keyframe at the current frame.
-    Quick Presets (MorphRig_OF_Preset_*) are excluded so they act as clean
-    additive expression overrides.
+    Uses cached board lookup + pre-compiled per-board binding tables so idle
+    checks do minimal work and never scan all scene.objects.
     """
     global _syncing_mode2
     if _syncing_mode2 or scene is None:
         return 0
 
     settings = getattr(scene, "morphrig", None)
+    live_pose = bool(getattr(settings, "sync_mode2_live", True)) if settings is not None else True
     sync_keyframes = bool(getattr(settings, "sync_mode2_controls", False)) if settings is not None else False
+    if not live_pose and not sync_keyframes:
+        return 0
 
     screen = getattr(getattr(bpy, "context", None), "screen", None)
     if screen is not None and bool(getattr(screen, "is_animation_playing", False)):
         return 0
 
-    mode2_boards = [
-        obj
-        for obj in scene.objects
-        if obj.type == "ARMATURE"
-        and obj.get("morphrig_board_mode") == "MODE_2"
-        and getattr(obj, "pose", None) is not None
-    ]
+    mode2_boards = _get_cached_mode2_boards(scene, target_boards=target_boards)
     if not mode2_boards:
         return 0
 
     _syncing_mode2 = True
     try:
-        grouped_by_key: dict[tuple[str, str], list] = {}
-        channel_vals: dict[tuple[str, str, str], float] = {}
-        channel_pbs: dict[tuple[str, str, str], object] = {}
-        channel_boards: dict[tuple[str, str, str], object] = {}
+        frame_cur = float(getattr(scene, "frame_current", 1))
+        tool_settings = getattr(scene, "tool_settings", None)
+        auto_key = bool(getattr(tool_settings, "use_keyframe_insert_auto", False)) if tool_settings is not None else False
+        updated = 0
 
-        for board in mode2_boards:
-            mesh_name = board.get("morphrig_target_mesh", "")
-            if not mesh_name:
-                continue
-            raw_bindings = board.get("morphrig_driver_bindings", "")
-            if not raw_bindings:
-                continue
-            cache_key = (board.name, raw_bindings)
-            bindings = _m2_bindings_cache.get(cache_key)
-            if bindings is None:
-                try:
-                    parsed = json.loads(raw_bindings)
-                    bindings = parsed if isinstance(parsed, list) else []
-                except (TypeError, ValueError):
-                    bindings = []
-                stale_b = [k for k in _m2_bindings_cache if k[0] == board.name and k != cache_key]
-                for k in stale_b:
-                    del _m2_bindings_cache[k]
-                _m2_bindings_cache[cache_key] = bindings
-            if not bindings:
-                continue
+        if len(mode2_boards) == 1:
+            board = mode2_boards[0]
+            compiled = _get_compiled_m2_sync_table(board)
+            if compiled is None:
+                return 0
+            _mesh_name, multi_channels, multi_groups, _all_entries = compiled
+            if not multi_groups:
+                return 0
+
             pose_bones = board.pose.bones
-            for entry in bindings:
-                bname = entry.get("bone", "")
-                if not bname or bname.startswith("MorphRig_OF_Preset_"):
-                    continue
-                sk_name = entry.get("shape_key", "")
-                axis = entry.get("axis", "LOC_Y")
-                axis_idx = _AXIS_TO_INDEX.get(axis)
-                if not sk_name or axis_idx is None:
-                    continue
+            b_name = board.name
+            channel_vals = {}
+            channel_pbs = {}
+            changed = {}
+
+            for bname, axis, axis_idx in multi_channels:
                 pb = pose_bones.get(bname)
                 if pb is None:
                     continue
-                ch_key = (board.name, bname, axis)
-                val = float(pb.location[axis_idx])
-                channel_vals[ch_key] = val
+                ch_key = (b_name, bname, axis)
+                cur_val = float(pb.location[axis_idx])
+                channel_vals[ch_key] = cur_val
                 channel_pbs[ch_key] = pb
-                channel_boards[ch_key] = board
+                if ch_key in _m2_sync_cache:
+                    delta = abs(cur_val - _m2_sync_cache[ch_key])
+                    if delta > 1e-5:
+                        changed[ch_key] = delta
+                else:
+                    _m2_sync_cache[ch_key] = cur_val
+
+            if not changed:
+                return 0
+
+            for _sk_name, recs in multi_groups:
+                best_rec = None
+                best_delta = 0.0
+                for rec in recs:
+                    ck = (b_name, rec[0], rec[1])
+                    d = changed.get(ck)
+                    if d is not None and d > best_delta:
+                        best_delta = d
+                        best_rec = rec
+                if best_rec is None:
+                    continue
+
+                src_bname, src_axis, src_idx, src_travel, src_dir = best_rec
+                src_key = (b_name, src_bname, src_axis)
+                src_val = channel_vals[src_key]
+                norm = max(0.0, min(1.0, (src_val * src_dir) / max(src_travel, 1e-6)))
+                prev_src = _m2_sync_cache.get(src_key, 0.0)
+                if (src_val * src_dir) < -1e-5 and (prev_src * src_dir) < -1e-5:
+                    continue
+
+                should_key_peers = sync_keyframes and (
+                    auto_key or _bone_has_location_keyframe(board, src_bname, src_idx, frame_cur)
+                )
+
+                for peer_bname, peer_axis, peer_idx, peer_travel, peer_dir in recs:
+                    peer_key = (b_name, peer_bname, peer_axis)
+                    if peer_key == src_key or peer_key in changed:
+                        continue
+                    peer_pb = channel_pbs.get(peer_key)
+                    if peer_pb is None:
+                        continue
+                    peer_cur = float(peer_pb.location[peer_idx])
+                    if norm <= 1e-5 and (peer_cur * peer_dir) < -1e-5:
+                        continue
+                    target_val = norm * peer_travel * peer_dir
+                    if abs(peer_cur - target_val) > 1e-5:
+                        peer_pb.location[peer_idx] = target_val
+                        channel_vals[peer_key] = target_val
+                        updated += 1
+                        if should_key_peers and not peer_pb.lock_location[peer_idx]:
+                            peer_pb.keyframe_insert(
+                                data_path="location",
+                                index=peer_idx,
+                                frame=frame_cur,
+                                group=peer_bname,
+                            )
+                    elif should_key_peers and not peer_pb.lock_location[peer_idx]:
+                        peer_pb.keyframe_insert(
+                            data_path="location",
+                            index=peer_idx,
+                            frame=frame_cur,
+                            group=peer_bname,
+                        )
+
+            for ch_key, cur_val in channel_vals.items():
+                _m2_sync_cache[ch_key] = cur_val
+            return updated
+
+        # Multi-board fallback (multiple characters in scene)
+        grouped_by_key: dict[tuple[str, str], list] = {}
+        channel_vals = {}
+        channel_pbs = {}
+        channel_boards = {}
+
+        for board in mode2_boards:
+            compiled = _get_compiled_m2_sync_table(board)
+            if compiled is None:
+                continue
+            pose_bones = board.pose.bones
+            b_name = board.name
+            for mesh_name, sk_name, (bname, axis, axis_idx, travel, direction) in compiled[3]:
+                pb = pose_bones.get(bname)
+                if pb is None:
+                    continue
+                ch_key = (b_name, bname, axis)
+                if ch_key not in channel_vals:
+                    channel_vals[ch_key] = float(pb.location[axis_idx])
+                    channel_pbs[ch_key] = pb
+                    channel_boards[ch_key] = board
                 grouped_by_key.setdefault((mesh_name, sk_name), []).append(
-                    (
-                        ch_key,
-                        axis_idx,
-                        float(entry.get("travel", 0.05)),
-                        float(entry.get("direction", 1.0)),
-                    )
+                    (ch_key, axis_idx, travel, direction)
                 )
 
         if not channel_vals:
             return 0
 
-        # Detect channels changed relative to cache (first sight populates cache silently).
-        changed: dict[tuple[str, str, str], float] = {}
+        changed = {}
         for ch_key, cur_val in channel_vals.items():
             if ch_key in _m2_sync_cache:
                 delta = abs(cur_val - _m2_sync_cache[ch_key])
@@ -3940,22 +4069,15 @@ def sync_mode2_controls(scene) -> int:
         if not changed:
             return 0
 
-        frame_cur = float(getattr(scene, "frame_current", 1))
-        tool_settings = getattr(scene, "tool_settings", None)
-        auto_key = bool(getattr(tool_settings, "use_keyframe_insert_auto", False)) if tool_settings is not None else False
-        updated = 0
-        # For each shape key touched by a changed bone, push normalized value to peers.
         for _key_pair, entries in grouped_by_key.items():
             if len(entries) < 2:
                 continue
             changed_entries = [e for e in entries if e[0] in changed]
             if not changed_entries:
                 continue
-            # Authoritative source is the bone with the largest change this tick.
             src_key, src_idx, src_travel, src_dir = max(changed_entries, key=lambda e: changed[e[0]])
             src_val = channel_vals[src_key]
             norm = max(0.0, min(1.0, (src_val * src_dir) / max(src_travel, 1e-6)))
-            # Only propagate if source moved in its active sign or returned toward 0 from it.
             prev_src = _m2_sync_cache.get(src_key, 0.0)
             if (src_val * src_dir) < -1e-5 and (prev_src * src_dir) < -1e-5:
                 continue
@@ -3972,7 +4094,6 @@ def sync_mode2_controls(scene) -> int:
                     continue
                 peer_pb = channel_pbs[peer_key]
                 peer_cur = float(peer_pb.location[peer_idx])
-                # Avoid clobbering opposite-direction expression on a shared 2D axis.
                 if norm <= 1e-5 and (peer_cur * peer_dir) < -1e-5:
                     continue
                 target_val = norm * peer_travel * peer_dir
@@ -4001,9 +4122,8 @@ def sync_mode2_controls(scene) -> int:
     finally:
         _syncing_mode2 = False
 
-
+# Just follow the head dumbass
 def set_follow_head_rotation(board, influence: float) -> int:
-    """Update live head-rotation follow influence on an embedded or standalone board."""
     if not _is_alive(board):
         return 0
     if bool(board.get("morphrig_is_onface_rig", False)):
@@ -4150,7 +4270,6 @@ def _rebind_board_vowel_drivers(
 
 
 def set_kuchisync_passthrough(board_armature, target_mesh=None, enabled: bool = True) -> int:
-    """Detach or re-bind vowel shape key drivers across companion boards."""
     boards = _companion_boards(board_armature)
     if not boards:
         return 0
@@ -4168,8 +4287,6 @@ def set_kuchisync_passthrough(board_armature, target_mesh=None, enabled: bool = 
             )
             board["morphrig_kuchisync_passthrough"] = True
     else:
-        # Group vowel sources across all companion boards so multi-source
-        # (dual-mode on-face + external board) drivers re-bind additively.
         sources_by_mesh_key: dict[tuple, list] = {}
         for board in boards:
             board_mesh = _resolve_target_mesh(board, target_mesh)
@@ -4298,13 +4415,14 @@ def _remove_object_with_mesh(obj) -> None:
 
 
 def remove_facial_board(context, board_armature) -> bool:
-    """Delete standalone board or strip embedded MorphRig controls without touching host rig data."""
+    """Detach from MMR logic. i hate my life"""
     if not _is_alive(board_armature) or board_armature.type != "ARMATURE":
         return False
     _ensure_object_mode(context)
 
     board_name = board_armature.name
     clear_mode2_sync_cache(board_name)
+    invalidate_board_cache()
     is_embedded = bool(board_armature.get("morphrig_embedded", False))
     target_mesh = _resolve_target_mesh(board_armature)
 
