@@ -217,7 +217,7 @@ class MorphRigSettings(bpy.types.PropertyGroup):
     )
     sync_mode2_controls: BoolProperty(
         name="Sync Keyframes (On-Face <-> Board)",
-        description="Mirror pose-bone edits and propagate keyframes between on-face controllers and the external board in Mode 2",
+        description="Propagate keyframes between on-face controllers and the external board in Mode 2 (live pose mirroring stays active when paused)",
         default=False,
         update=_on_sync_mode2_updated,
     )
@@ -291,17 +291,17 @@ def _on_depsgraph_update_post(scene, _depsgraph=None):
         return
 
     settings = getattr(scene, "morphrig", None)
-    # Fast-path Mode 2 bi-directional pose-bone sync (only when explicitly enabled).
-    if settings is not None and bool(getattr(settings, "sync_mode2_controls", False)):
-        screen = getattr(getattr(bpy, "context", None), "screen", None)
-        if screen is None or not bool(getattr(screen, "is_animation_playing", False)):
-            if any(
-                obj.type == "ARMATURE" and obj.get("morphrig_board_mode") == "MODE_2"
-                for obj in scene.objects
-            ):
-                from . import rig_builder
+    # Fast-path Mode 2 bi-directional live pose-bone sync (always active when paused;
+    # keyframe propagation is gated inside sync_mode2_controls by sync_mode2_controls).
+    screen = getattr(getattr(bpy, "context", None), "screen", None)
+    if screen is None or not bool(getattr(screen, "is_animation_playing", False)):
+        if any(
+            obj.type == "ARMATURE" and obj.get("morphrig_board_mode") == "MODE_2"
+            for obj in scene.objects
+        ):
+            from . import rig_builder
 
-                rig_builder.sync_mode2_controls(scene)
+            rig_builder.sync_mode2_controls(scene)
 
     sig = _compute_scene_sig(scene)
     if sig == _last_scene_sig:

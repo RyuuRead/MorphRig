@@ -3841,19 +3841,19 @@ def _bone_has_location_keyframe(board_armature, bone_name: str, axis_idx: int, f
 def sync_mode2_controls(scene) -> int:
     """Bi-directionally sync Mode 2 on-face and external board pose-bone values.
 
-    Only runs when scene.morphrig.sync_mode2_controls is enabled and animation
-    playback is paused. Propagates keyframes onto synced peer bones when
-    Auto-Keying is active or the source bone already has a keyframe at the
-    current frame. Quick Presets (MorphRig_OF_Preset_*) are excluded so they
-    act as clean additive expression overrides.
+    Live pose mirroring always runs when animation playback is paused.
+    Keyframe propagation onto synced peer bones runs only when
+    scene.morphrig.sync_mode2_controls is True and either Auto-Keying is active
+    or the source bone already has a keyframe at the current frame.
+    Quick Presets (MorphRig_OF_Preset_*) are excluded so they act as clean
+    additive expression overrides.
     """
     global _syncing_mode2
     if _syncing_mode2 or scene is None:
         return 0
 
     settings = getattr(scene, "morphrig", None)
-    if settings is not None and not bool(getattr(settings, "sync_mode2_controls", False)):
-        return 0
+    sync_keyframes = bool(getattr(settings, "sync_mode2_controls", False)) if settings is not None else False
 
     screen = getattr(getattr(bpy, "context", None), "screen", None)
     if screen is not None and bool(getattr(screen, "is_animation_playing", False)):
@@ -3960,8 +3960,11 @@ def sync_mode2_controls(scene) -> int:
             if (src_val * src_dir) < -1e-5 and (prev_src * src_dir) < -1e-5:
                 continue
 
-            should_key_peers = auto_key or _bone_has_location_keyframe(
-                channel_boards[src_key], src_key[1], src_idx, frame_cur
+            should_key_peers = sync_keyframes and (
+                auto_key
+                or _bone_has_location_keyframe(
+                    channel_boards[src_key], src_key[1], src_idx, frame_cur
+                )
             )
 
             for peer_key, peer_idx, peer_travel, peer_dir in entries:
@@ -4231,8 +4234,7 @@ def key_all_sliders(context, board_armature, frame=None) -> int:
     if not boards:
         return 0
     scene = getattr(context, "scene", None)
-    settings = getattr(scene, "morphrig", None) if scene is not None else None
-    if settings is not None and bool(getattr(settings, "sync_mode2_controls", False)):
+    if scene is not None:
         sync_mode2_controls(scene)
     if frame is None:
         frame = scene.frame_current

@@ -1521,15 +1521,26 @@ def test_board_mode_2_onface_and_joystick():
         joy_eyes_pb.location.y = 0.0
         of_lid_pb.location.y = 0.0
 
-        # When toggle is OFF, moving on-face must NOT move external board.
+        # When toggle is OFF, live pose mirroring MUST still work, but keyframe propagation must NOT.
+        bpy.context.scene.frame_set(3)
         rig_builder.clear_mode2_sync_cache()
         morphrig._on_depsgraph_update_post(bpy.context.scene)
         of_lid_pb.location.y = 0.4 * of_blink["travel"] * of_blink["direction"]
+        of_lid_pb.keyframe_insert(data_path="location", index=1, frame=3.0)
         morphrig._on_depsgraph_update_post(bpy.context.scene)
-        assert abs(joy_eyes_pb.location.y) < 1e-5, "Sync must stay inactive when sync_mode2_controls is False"
+        bpy.context.view_layer.update()
+        expected_joy_off = 0.4 * joy_blink["travel"] * joy_blink["direction"]
+        assert abs(joy_eyes_pb.location.y - expected_joy_off) < 1e-4, (
+            f"Expected live sync to {expected_joy_off} even when keyframe sync is False, got {joy_eyes_pb.location.y}"
+        )
+        assert not rig_builder._bone_has_location_keyframe(rig_arm, "MorphRig_Joy_Eyes", 1, 3.0), (
+            "Keyframe propagation must stay inactive when sync_mode2_controls is False"
+        )
 
         # Reset and enable toggle -> baseline clears cleanly with zero jump.
+        rig_builder.clear_board_keyframes(rig_arm)
         of_lid_pb.location.y = 0.0
+        joy_eyes_pb.location.y = 0.0
         bpy.context.scene.morphrig.sync_mode2_controls = True
         morphrig._on_depsgraph_update_post(bpy.context.scene)
 

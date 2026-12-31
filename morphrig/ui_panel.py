@@ -275,7 +275,7 @@ class MORPHRIG_OT_toggle_kuchisync(bpy.types.Operator):
 class MORPHRIG_OT_toggle_mode2_sync(bpy.types.Operator):
     bl_idname = "morphrig.toggle_mode2_sync"
     bl_label = "Sync Keyframes (On-Face <-> Board)"
-    bl_description = "Toggle live value mirroring and keyframe propagation between on-face controllers and the external board"
+    bl_description = "Toggle automatic keyframe propagation between on-face controllers and the external board (live visual sync stays active)"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context: bpy.types.Context):
