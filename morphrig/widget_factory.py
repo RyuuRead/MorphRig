@@ -463,6 +463,21 @@ def create_m2_of_lid_chevron_widget(
     return _create_wire_object(name, verts, edges, [], collection)
 
 
+def _pill_outline(width: float, height: float, arc_segs: int = 6):
+    r = float(height) * 0.5
+    straight = max(0.0, float(width) * 0.5 - r)
+    verts = []
+    for idx in range(arc_segs + 1):
+        ang = -0.5 * math.pi + (math.pi * idx) / arc_segs
+        verts.append((straight + r * math.cos(ang), r * math.sin(ang), 0.0))
+    for idx in range(arc_segs + 1):
+        ang = 0.5 * math.pi + (math.pi * idx) / arc_segs
+        verts.append((-straight + r * math.cos(ang), r * math.sin(ang), 0.0))
+    total = len(verts)
+    edges = [(idx, (idx + 1) % total) for idx in range(total)]
+    return verts, edges
+
+
 def create_m2_of_pill_widget(
     name: str,
     width: float,
@@ -470,20 +485,120 @@ def create_m2_of_pill_widget(
     collection,
 ) -> bpy.types.Object:
     """Horizontal rounded capsule/pill for nose-bridge emotes and under-chin presets."""
-    r = float(height) * 0.5
-    straight = max(0.0, float(width) * 0.5 - r)
-    arc_segs = 6
-    verts = []
-    # Right semicircle (-pi/2 to +pi/2)
-    for idx in range(arc_segs + 1):
-        ang = -0.5 * math.pi + (math.pi * idx) / arc_segs
-        verts.append((straight + r * math.cos(ang), r * math.sin(ang), 0.0))
-    # Left semicircle (+pi/2 to +3pi/2)
-    for idx in range(arc_segs + 1):
-        ang = 0.5 * math.pi + (math.pi * idx) / arc_segs
-        verts.append((-straight + r * math.cos(ang), r * math.sin(ang), 0.0))
-    total = len(verts)
-    edges = [(idx, (idx + 1) % total) for idx in range(total)]
+    verts, edges = _pill_outline(width, height, arc_segs=6)
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
+def _add_polyline(verts: list, edges: list, pts, closed: bool = False) -> None:
+    base = len(verts)
+    verts.extend((float(x), float(y), 0.0) for x, y in pts)
+    count = len(pts)
+    for idx in range(count - 1):
+        edges.append((base + idx, base + idx + 1))
+    if closed and count > 2:
+        edges.append((base + count - 1, base))
+
+
+def create_m2_preset_icon_pill_widget(
+    name: str,
+    width: float,
+    height: float,
+    icon_type: str,
+    collection,
+) -> bpy.types.Object:
+    """Pill outline containing a crisp 2D wireframe pictogram for a quick preset."""
+    verts, edges = _pill_outline(width, height, arc_segs=5)
+    h = float(height) * 0.34
+    w = min(float(width) * 0.30, h * 1.9)
+
+    if icon_type == "smile":
+        # Happy ^ ^ eyes + 5-segment upward smile arc
+        _add_polyline(verts, edges, [(-w * 0.65, h * 0.2), (-w * 0.38, h * 0.7), (-w * 0.12, h * 0.2)])
+        _add_polyline(verts, edges, [(w * 0.12, h * 0.2), (w * 0.38, h * 0.7), (w * 0.65, h * 0.2)])
+        arc = [(-w * 0.62 + w * 1.24 * (i / 4.0), -h * 0.25 - h * 0.55 * math.sin(math.pi * i / 4.0)) for i in range(5)]
+        _add_polyline(verts, edges, arc)
+    elif icon_type == "angry":
+        # Inward V-brows (\ /) + short flat frown
+        _add_polyline(verts, edges, [(-w * 0.72, h * 0.68), (-w * 0.14, h * 0.10)])
+        _add_polyline(verts, edges, [(w * 0.72, h * 0.68), (w * 0.14, h * 0.10)])
+        _add_polyline(verts, edges, [(-w * 0.45, -h * 0.65), (0.0, -h * 0.38), (w * 0.45, -h * 0.65)])
+    elif icon_type == "sad":
+        # Outward drooping brows (/ \) + downward frown + tiny tear diamond
+        _add_polyline(verts, edges, [(-w * 0.70, h * 0.18), (-w * 0.16, h * 0.68)])
+        _add_polyline(verts, edges, [(w * 0.70, h * 0.18), (w * 0.16, h * 0.68)])
+        arc = [(-w * 0.52 + w * 1.04 * (i / 4.0), -h * 0.75 + h * 0.42 * math.sin(math.pi * i / 4.0)) for i in range(5)]
+        _add_polyline(verts, edges, arc)
+        tx, ty, tr = w * 0.62, -h * 0.22, h * 0.28
+        _add_polyline(verts, edges, [(tx, ty + tr), (tx + tr * 0.7, ty), (tx, ty - tr), (tx - tr * 0.7, ty)], closed=True)
+    elif icon_type == "surprised":
+        # Raised brow arcs + 8-segment O mouth
+        _add_polyline(verts, edges, [(-w * 0.66, h * 0.38), (-w * 0.38, h * 0.78), (-w * 0.12, h * 0.38)])
+        _add_polyline(verts, edges, [(w * 0.12, h * 0.38), (w * 0.38, h * 0.78), (w * 0.66, h * 0.38)])
+        r = h * 0.42
+        ring = [(r * math.cos(2.0 * math.pi * i / 8.0), -h * 0.36 + r * math.sin(2.0 * math.pi * i / 8.0)) for i in range(8)]
+        _add_polyline(verts, edges, ring, closed=True)
+    elif icon_type == "wink_cat":
+        # > wink chevron + small circle eye + w cat mouth
+        _add_polyline(verts, edges, [(-w * 0.68, h * 0.62), (-w * 0.22, h * 0.34), (-w * 0.68, h * 0.06)])
+        r = h * 0.25
+        ring = [(w * 0.42 + r * math.cos(2.0 * math.pi * i / 6.0), h * 0.34 + r * math.sin(2.0 * math.pi * i / 6.0)) for i in range(6)]
+        _add_polyline(verts, edges, ring, closed=True)
+        _add_polyline(verts, edges, [(-w * 0.56, -h * 0.28), (-w * 0.28, -h * 0.72), (0.0, -h * 0.35), (w * 0.28, -h * 0.72), (w * 0.56, -h * 0.28)])
+    elif icon_type == "blush":
+        # 3 diagonal hatch lines left & right + gentle smile
+        for side in (-1.0, 1.0):
+            cx = side * w * 0.58
+            for off in (-0.22, 0.0, 0.22):
+                ox = cx + off * w * 0.85
+                _add_polyline(verts, edges, [(ox - h * 0.16, -h * 0.02), (ox + h * 0.16, h * 0.52)])
+        _add_polyline(verts, edges, [(-w * 0.32, -h * 0.38), (0.0, -h * 0.68), (w * 0.32, -h * 0.38)])
+    elif icon_type == "jito":
+        # Flat half-closed lid bars + neutral dash mouth
+        _add_polyline(verts, edges, [(-w * 0.72, h * 0.36), (-w * 0.16, h * 0.36)])
+        _add_polyline(verts, edges, [(w * 0.16, h * 0.36), (w * 0.72, h * 0.36)])
+        _add_polyline(verts, edges, [(-w * 0.30, -h * 0.44), (w * 0.30, -h * 0.44)])
+    elif icon_type == "starry":
+        # Two 4-point star sparkles + open smile arc
+        for sx in (-w * 0.42, w * 0.42):
+            sy, sr, ir = h * 0.30, h * 0.42, h * 0.15
+            star = []
+            for i in range(8):
+                ang = i * math.pi * 0.25
+                rad = sr if (i % 2 == 0) else ir
+                star.append((sx + rad * math.cos(ang), sy + rad * math.sin(ang)))
+            _add_polyline(verts, edges, star, closed=True)
+        _add_polyline(verts, edges, [(-w * 0.42, -h * 0.34), (0.0, -h * 0.74), (w * 0.42, -h * 0.34)])
+
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
+def create_m2_of_center_pill_widget(
+    name: str,
+    width: float,
+    height: float,
+    icon_type: str,
+    collection,
+) -> bpy.types.Object:
+    """Nose-bridge emote pill with compact center pictogram (furrow / star / blush)."""
+    verts, edges = _pill_outline(width, height, arc_segs=5)
+    h = float(height) * 0.32
+    w = min(float(width) * 0.30, h * 2.2)
+
+    if icon_type == "furrow":
+        for ox in (-w * 0.48, 0.0, w * 0.48):
+            _add_polyline(verts, edges, [(ox, -h * 0.85), (ox, h * 0.85)])
+    elif icon_type == "star":
+        sr, ir = h * 1.0, h * 0.34
+        star = []
+        for i in range(8):
+            ang = i * math.pi * 0.25
+            rad = sr if (i % 2 == 0) else ir
+            star.append((rad * math.cos(ang), rad * math.sin(ang)))
+        _add_polyline(verts, edges, star, closed=True)
+    elif icon_type == "blush":
+        for ox in (-w * 0.48, 0.0, w * 0.48):
+            _add_polyline(verts, edges, [(ox - h * 0.32, -h * 0.72), (ox + h * 0.32, h * 0.72)])
+
     return _create_wire_object(name, verts, edges, [], collection)
 
 
@@ -493,11 +608,14 @@ def create_m2_of_mouth_rect_widget(
     height: float,
     collection,
 ) -> bpy.types.Object:
-    """Center mouth red rectangle."""
+    """Center mouth red rectangle with a horizontal lip-split line."""
     hw = float(width) * 0.5
     hh = float(height) * 0.5
-    verts = [(-hw, -hh, 0.0), (hw, -hh, 0.0), (hw, hh, 0.0), (-hw, hh, 0.0)]
-    edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+    verts = [
+        (-hw, -hh, 0.0), (hw, -hh, 0.0), (hw, hh, 0.0), (-hw, hh, 0.0),
+        (-hw * 0.85, 0.0, 0.0), (hw * 0.85, 0.0, 0.0),
+    ]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5)]
     return _create_wire_object(name, verts, edges, [], collection)
 
 

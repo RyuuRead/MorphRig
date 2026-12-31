@@ -205,10 +205,17 @@ def bind_multi_fader_driver(
     while fcurve.keyframe_points:
         fcurve.keyframe_points.remove(fcurve.keyframe_points[0])
 
-    terms = []
+    # Group sources sharing the same rounded coefficient so expressions stay well
+    # under Blender's 255-char driver.expression limit while remaining C-native
+    # Simple Expressions (works with Auto Run Python Scripts disabled):
+    #   k > 0: max(0, k*max(v_a, v_b, ...))
+    #   k < 0: max(0, k*min(v_a, v_b, ...))
+    grouped_pos: dict[str, list[str]] = {}
+    grouped_neg: dict[str, list[str]] = {}
     for idx, (board_armature, bone_name, track_len, transform_type, direction) in enumerate(src_list):
         var = driver.variables.new()
-        var.name = f"v{idx}"
+        var_name = f"v{idx}"
+        var.name = var_name
         var.type = "TRANSFORMS"
         target = var.targets[0]
         target.id = board_armature
@@ -216,14 +223,25 @@ def bind_multi_fader_driver(
         target.transform_type = transform_type
         target.transform_space = "LOCAL_SPACE"
         coeff = float(direction) / max(float(track_len), 1e-6)
-        terms.append(f"max(0.0, v{idx} * {coeff:.6f})")
+        coeff_key = f"{coeff:.4g}"
+        if coeff >= 0.0:
+            grouped_pos.setdefault(coeff_key, []).append(var_name)
+        else:
+            grouped_neg.setdefault(coeff_key, []).append(var_name)
 
-    # Nested binary max(...) prevents value doubling when bi-directional sync
-    # moves both on-face and external board controls to the same normalized value.
-    expr = terms[0]
-    for term in terms[1:]:
-        expr = f"max({expr}, {term})"
-    driver.expression = expr
+    terms = ["0"]
+    for coeff_key, vnames in grouped_pos.items():
+        if len(vnames) == 1:
+            terms.append(f"{coeff_key}*{vnames[0]}")
+        else:
+            terms.append(f"{coeff_key}*max({','.join(vnames)})")
+    for coeff_key, vnames in grouped_neg.items():
+        if len(vnames) == 1:
+            terms.append(f"{coeff_key}*{vnames[0]}")
+        else:
+            terms.append(f"{coeff_key}*min({','.join(vnames)})")
+
+    driver.expression = f"max({','.join(terms)})"
     fcurve.update()
     return fcurve
 

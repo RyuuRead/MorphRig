@@ -1499,7 +1499,10 @@ def test_board_mode_2_onface_and_joystick():
     assert abs(face_mesh.data.shape_keys.key_blocks[a_binding["shape_key"]].value - 1.0) < 0.05
     assert abs(face_mesh.data.shape_keys.key_blocks[i_binding["shape_key"]].value - 1.0) < 0.05
 
-    # Bi-directional live sync test (max(...) driver = zero doubling + depsgraph sync)
+    # Sync Keyframes toggle MUST default to False (paused) so user edits never fight keyframes.
+    assert bpy.context.scene.morphrig.sync_mode2_controls is False
+
+    # Bi-directional live sync test (max(...) driver = zero doubling + depsgraph sync + keyframe propagation)
     blink_entries = [
         b for b in bindings
         if b["shape_key"] == "まばたき" and b["bone"] in ("MorphRig_Joy_Eyes", "MorphRig_OF_Lid_Upper_L", "MorphRig_OF_Lid_Upper_R")
@@ -1517,7 +1520,17 @@ def test_board_mode_2_onface_and_joystick():
         of_lid_pb = rig_arm.pose.bones[of_blink["bone"]]
         joy_eyes_pb.location.y = 0.0
         of_lid_pb.location.y = 0.0
+
+        # When toggle is OFF, moving on-face must NOT move external board.
         rig_builder.clear_mode2_sync_cache()
+        morphrig._on_depsgraph_update_post(bpy.context.scene)
+        of_lid_pb.location.y = 0.4 * of_blink["travel"] * of_blink["direction"]
+        morphrig._on_depsgraph_update_post(bpy.context.scene)
+        assert abs(joy_eyes_pb.location.y) < 1e-5, "Sync must stay inactive when sync_mode2_controls is False"
+
+        # Reset and enable toggle -> baseline clears cleanly with zero jump.
+        of_lid_pb.location.y = 0.0
+        bpy.context.scene.morphrig.sync_mode2_controls = True
         morphrig._on_depsgraph_update_post(bpy.context.scene)
 
         # On-Face -> External Board (0.6)
@@ -1530,8 +1543,10 @@ def test_board_mode_2_onface_and_joystick():
             f"Expected exact 0.6 (zero doubling), got {face_mesh.data.shape_keys.key_blocks['まばたき'].value}"
         )
 
-        # External Board -> On-Face (0.25)
+        # External Board -> On-Face (0.25) with keyframe propagation when source is keyed
+        bpy.context.scene.frame_set(5)
         joy_eyes_pb.location.y = 0.25 * joy_blink["travel"] * joy_blink["direction"]
+        joy_eyes_pb.keyframe_insert(data_path="location", index=1, frame=5.0)
         morphrig._on_depsgraph_update_post(bpy.context.scene)
         bpy.context.view_layer.update()
         expected_of_y = 0.25 * of_blink["travel"] * of_blink["direction"]
@@ -1539,13 +1554,74 @@ def test_board_mode_2_onface_and_joystick():
         assert abs(face_mesh.data.shape_keys.key_blocks["まばたき"].value - 0.25) < 0.05, (
             f"Expected exact 0.25 (zero doubling), got {face_mesh.data.shape_keys.key_blocks['まばたき'].value}"
         )
+        assert rig_builder._bone_has_location_keyframe(rig_arm, of_blink["bone"], 1, 5.0), (
+            "Expected synced peer bone to receive propagated keyframe at frame 5"
+        )
 
-        # Reset to 0.0
+        # Quick Preset exclusion from sync: moving Preset_1 must NOT pull Joy_Eyes
+        joy_eyes_before = float(joy_eyes_pb.location.y)
+        preset1_pb = rig_arm.pose.bones.get("MorphRig_OF_Preset_1")
+        if preset1_pb is not None and not preset1_pb.bone.hide:
+            preset1_pb.location.y = 0.01
+            morphrig._on_depsgraph_update_post(bpy.context.scene)
+            assert abs(float(joy_eyes_pb.location.y) - joy_eyes_before) < 1e-5, (
+                "Quick Preset must be excluded from sync_mode2_controls"
+            )
+            preset1_pb.location.y = 0.0
+
+        # Reset to 0.0 and turn toggle back OFF
         joy_eyes_pb.location.y = 0.0
         morphrig._on_depsgraph_update_post(bpy.context.scene)
         bpy.context.view_layer.update()
         assert abs(of_lid_pb.location.y) < 1e-4
         assert abs(face_mesh.data.shape_keys.key_blocks["まばたき"].value) < 0.05
+        rig_builder.clear_board_keyframes(rig_arm)
+        bpy.context.scene.morphrig.sync_mode2_controls = False
+
+    # Compound multi-shape-key Quick Presets (8 presets) + procedural icon widgets
+    preset_bones = [f"MorphRig_OF_Preset_{i}" for i in range(1, 9)]
+    for pb_name in preset_bones:
+        assert pb_name in rig_arm.data.bones, f"Missing preset bone {pb_name}"
+        wgt = rig_arm.pose.bones[pb_name].custom_shape
+        assert wgt is not None and "OFPreset" in wgt.name
+        assert len(wgt.data.edges) > 12, f"Preset widget {wgt.name} should include pictogram icon edges"
+    p1_keys = {b["shape_key"] for b in bindings if b["bone"] == "MorphRig_OF_Preset_1"}
+    assert len(p1_keys) >= 2, f"Expected compound preset_1 to drive >=2 shape keys, got {p1_keys}"
+
+    # Nose-bridge center pill icons + mouth rect lip-split line
+    assert "OFCenterFurrow" in rig_arm.pose.bones["MorphRig_OF_Center_1"].custom_shape.name
+    assert "OFCenterStar" in rig_arm.pose.bones["MorphRig_OF_Center_2"].custom_shape.name
+    assert "OFCenterBlush" in rig_arm.pose.bones["MorphRig_OF_Center_3"].custom_shape.name
+    assert len(rig_arm.pose.bones["MorphRig_OF_Mouth_Center"].custom_shape.data.edges) == 5
+
+    # Strict dynamic axis locking & directional bounds on on-face controllers
+    p1_pb = rig_arm.pose.bones["MorphRig_OF_Preset_1"]
+    assert tuple(p1_pb.lock_location) == (True, False, True), f"Preset_1 should lock X/Z, got {tuple(p1_pb.lock_location)}"
+    p1_lim = p1_pb.constraints.get(rig_builder.LIMIT_CONSTRAINT_NAME)
+    assert p1_lim is not None and p1_lim.min_y == 0.0 and p1_lim.max_y > 0.0
+
+    jaw_pb = rig_arm.pose.bones["MorphRig_OF_Jaw"]
+    assert tuple(jaw_pb.lock_location) == (True, False, True), f"Jaw should lock X/Z, got {tuple(jaw_pb.lock_location)}"
+    jaw_lim = jaw_pb.constraints.get(rig_builder.LIMIT_CONSTRAINT_NAME)
+    assert jaw_lim is not None and jaw_lim.max_y == 0.0 and jaw_lim.min_y < 0.0
+
+    mc_pb = rig_arm.pose.bones["MorphRig_OF_Mouth_Center"]
+    assert tuple(mc_pb.lock_location) == (False, False, True), "Mouth_Center must keep 2D X+Y unlocked"
+    mcor_pb = rig_arm.pose.bones["MorphRig_OF_Mouth_Corner_R"]
+    assert tuple(mcor_pb.lock_location) == (False, False, True), "Mouth_Corner_R must keep 2D X+Y unlocked"
+    bm_pb = rig_arm.pose.bones["MorphRig_OF_Brow_Master_R"]
+    assert tuple(bm_pb.lock_location) == (False, False, True), "Brow_Master_R must keep 2D X+Y unlocked"
+
+    # Multi-column compact overflow bank layout test (36 dummy keys must wrap into >= 2 columns)
+    sm_cls = morphrig.semantic_mapper.ControlSlot
+    many_slots = [
+        sm_cls(row="Extra", display_label=f"Morph {i:02d}", side="", shape_key_name=f"morph_{i:02d}", priority=100 + i)
+        for i in range(36)
+    ]
+    ov_multi = rig_builder._plan_mode2_overflow_bank(many_slots, set(), rig_builder._plan_mode2_metrics(1.0))
+    assert ov_multi["num_cols"] >= 2, f"Expected multi-column wrap for 36 keys, got {ov_multi['num_cols']}"
+    assert ov_multi["min_z"] >= -0.02, f"Overflow bank should stay within joystick height budget, got min_z={ov_multi['min_z']}"
+    assert "(cont.)" in " ".join(lbl.text for lbl in ov_multi["labels"])
 
     # KuchiSync passthrough releases & rebinds Mode 2 vowel keys
     vowel_keys = json.loads(rig_arm["morphrig_vowel_keys"])

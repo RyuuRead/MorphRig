@@ -96,6 +96,13 @@ def _on_follow_head_rotation_updated(self, context):
         _syncing_follow_head_rot = False
 
 
+def _on_sync_mode2_updated(self, context):
+    from . import rig_builder
+
+    # Reset sync baseline so enabling starts from current pose with zero jump.
+    rig_builder.clear_mode2_sync_cache()
+
+
 class MorphRigPreferences(bpy.types.AddonPreferences):
     bl_idname = __package__ or "morphrig"
 
@@ -208,6 +215,12 @@ class MorphRigSettings(bpy.types.PropertyGroup):
         default=False,
         update=_on_kuchisync_passthrough_updated,
     )
+    sync_mode2_controls: BoolProperty(
+        name="Sync Keyframes (On-Face <-> Board)",
+        description="Mirror pose-bone edits and propagate keyframes between on-face controllers and the external board in Mode 2",
+        default=False,
+        update=_on_sync_mode2_updated,
+    )
     show_preview_list: BoolProperty(
         name="Show Preview List",
         description="Expand the scanned shape key mapping list",
@@ -277,21 +290,24 @@ def _on_depsgraph_update_post(scene, _depsgraph=None):
     if scene is None:
         return
 
-    # Fast-path Mode 2 bi-directional pose-bone sync (on-face <-> external board).
-    if any(
-        obj.type == "ARMATURE" and obj.get("morphrig_board_mode") == "MODE_2"
-        for obj in scene.objects
-    ):
-        from . import rig_builder
+    settings = getattr(scene, "morphrig", None)
+    # Fast-path Mode 2 bi-directional pose-bone sync (only when explicitly enabled).
+    if settings is not None and bool(getattr(settings, "sync_mode2_controls", False)):
+        screen = getattr(getattr(bpy, "context", None), "screen", None)
+        if screen is None or not bool(getattr(screen, "is_animation_playing", False)):
+            if any(
+                obj.type == "ARMATURE" and obj.get("morphrig_board_mode") == "MODE_2"
+                for obj in scene.objects
+            ):
+                from . import rig_builder
 
-        rig_builder.sync_mode2_controls(scene)
+                rig_builder.sync_mode2_controls(scene)
 
     sig = _compute_scene_sig(scene)
     if sig == _last_scene_sig:
         return
     _last_scene_sig = sig
 
-    settings = getattr(scene, "morphrig", None)
     if settings is None or not settings.merge_into_mmr_rig:
         return
 

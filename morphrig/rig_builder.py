@@ -1715,8 +1715,17 @@ def _mode2_create_widgets(
         "of_circle_cross": widget_factory.create_m2_of_circle_cross_widget(f"{prefix}OFCircleCross", 0.0052 * fs, widget_coll),
         "of_lid_upper": widget_factory.create_m2_of_lid_chevron_widget(f"{prefix}OFLidUpper", 0.011 * fs, 0.0065 * fs, True, widget_coll),
         "of_lid_lower": widget_factory.create_m2_of_lid_chevron_widget(f"{prefix}OFLidLower", 0.011 * fs, 0.0065 * fs, False, widget_coll),
-        "of_center_pill": widget_factory.create_m2_of_pill_widget(f"{prefix}OFCenterPill", 0.024 * fs, 0.007 * fs, widget_coll),
-        "of_preset_pill": widget_factory.create_m2_of_pill_widget(f"{prefix}OFPresetPill", 0.022 * fs, 0.008 * fs, widget_coll),
+        "of_center_furrow": widget_factory.create_m2_of_center_pill_widget(f"{prefix}OFCenterFurrow", 0.024 * fs, 0.0075 * fs, "furrow", widget_coll),
+        "of_center_star": widget_factory.create_m2_of_center_pill_widget(f"{prefix}OFCenterStar", 0.024 * fs, 0.0075 * fs, "star", widget_coll),
+        "of_center_blush": widget_factory.create_m2_of_center_pill_widget(f"{prefix}OFCenterBlush", 0.024 * fs, 0.0075 * fs, "blush", widget_coll),
+        "of_preset_smile": widget_factory.create_m2_preset_icon_pill_widget(f"{prefix}OFPresetSmile", 0.021 * fs, 0.010 * fs, "smile", widget_coll),
+        "of_preset_angry": widget_factory.create_m2_preset_icon_pill_widget(f"{prefix}OFPresetAngry", 0.021 * fs, 0.010 * fs, "angry", widget_coll),
+        "of_preset_sad": widget_factory.create_m2_preset_icon_pill_widget(f"{prefix}OFPresetSad", 0.021 * fs, 0.010 * fs, "sad", widget_coll),
+        "of_preset_surprised": widget_factory.create_m2_preset_icon_pill_widget(f"{prefix}OFPresetSurprised", 0.021 * fs, 0.010 * fs, "surprised", widget_coll),
+        "of_preset_wink_cat": widget_factory.create_m2_preset_icon_pill_widget(f"{prefix}OFPresetWinkCat", 0.021 * fs, 0.010 * fs, "wink_cat", widget_coll),
+        "of_preset_blush": widget_factory.create_m2_preset_icon_pill_widget(f"{prefix}OFPresetBlush", 0.021 * fs, 0.010 * fs, "blush", widget_coll),
+        "of_preset_jito": widget_factory.create_m2_preset_icon_pill_widget(f"{prefix}OFPresetJito", 0.021 * fs, 0.010 * fs, "jito", widget_coll),
+        "of_preset_starry": widget_factory.create_m2_preset_icon_pill_widget(f"{prefix}OFPresetStarry", 0.021 * fs, 0.010 * fs, "starry", widget_coll),
         "of_mouth_rect": widget_factory.create_m2_of_mouth_rect_widget(f"{prefix}OFMouthRect", 0.019 * fs, 0.010 * fs, widget_coll),
         "of_jaw_arc": widget_factory.create_m2_of_jaw_arc_widget(f"{prefix}OFJawArc", 0.052 * fs, 0.012 * fs, widget_coll),
         "of_circle": widget_factory.create_m2_onface_circle_widget(f"{prefix}OFCircle", 0.0045 * fs, widget_coll),
@@ -1981,7 +1990,7 @@ def _detect_mode2_face_landmarks(
 
 
 def _plan_mode2_overflow_bank(slots: Sequence[ControlSlot], used_keys: set, m: dict) -> dict:
-    """Layout a compact 2-column slider bank for all remaining enabled shape keys."""
+    """Layout a compact multi-column slider bank (column-major) for all remaining enabled keys."""
     s = m["scale"]
     overflow_slots = [slot for slot in slots if slot.shape_key_name not in used_keys]
     if not overflow_slots:
@@ -1998,61 +2007,104 @@ def _plan_mode2_overflow_bank(slots: Sequence[ControlSlot], used_keys: set, m: d
     label_pad = 0.012 * s
     diamond_r = m["diamond_r"] * 0.68
     col_gap = 0.036 * s
-    max_chars = max(
-        (len(f"{slot.display_label} ({slot.side})" if slot.side else slot.display_label) for slot in overflow_slots),
-        default=6,
-    )
-    est_label_w = 0.68 * label_size * max_chars
-    col_w = travel + label_pad + est_label_w + diamond_r + col_gap
     row_step = 0.022 * s
     header_gap = 0.020 * s
     x_start = m["total_w"] + 0.042 * s
-    y_cursor = m["total_h"] - 0.014 * s
+    y_top = m["total_h"] - 0.014 * s
+    y_min = 0.0
 
-    items = []
-    labels = []
+    # First pass: flow headers and items column-major within [y_min, y_top].
+    raw_entries = []  # ("header", col, y, text) | ("item", col, y, item_dict, disp)
+    col_idx = 0
+    y_cursor = y_top
+    col_used = False
+    col_max_chars: dict[int, int] = {}
+    lowest_y = y_top
     idx = 0
-    max_col_used = 0
+
+    def _next_col():
+        nonlocal col_idx, y_cursor, col_used
+        col_idx += 1
+        y_cursor = y_top
+        col_used = False
+
     for row_name in ROW_ORDER:
         row_slots = grouped.get(row_name)
         if not row_slots:
             continue
-        labels.append(TextLabelSpec(_ROW_HEADERS.get(row_name, row_name.upper()), x_start, y_cursor, header_size, align_x="LEFT"))
+        header_text = _ROW_HEADERS.get(row_name, row_name.upper())
+        # Advance to next column if header + first row would overflow height budget.
+        if col_used and (y_cursor - header_gap - row_step * 0.5) < y_min:
+            _next_col()
+        raw_entries.append(("header", col_idx, y_cursor, header_text))
+        col_max_chars[col_idx] = max(col_max_chars.get(col_idx, 5), len(header_text))
         y_cursor -= header_gap
-        for pos, slot in enumerate(row_slots):
-            col = pos % 2
-            max_col_used = max(max_col_used, col)
-            x = x_start + col * col_w
-            y = y_cursor
+        col_used = True
+        for slot in row_slots:
+            if (y_cursor - row_step * 0.5) < y_min and col_used:
+                _next_col()
+                cont_text = f"{header_text} (cont.)"
+                raw_entries.append(("header", col_idx, y_cursor, cont_text))
+                col_max_chars[col_idx] = max(col_max_chars.get(col_idx, 5), len(cont_text))
+                y_cursor -= header_gap
+                col_used = True
             idx += 1
             side_suffix = f"_{slot.side}" if slot.side else ""
             raw_name = f"MorphRig_Sld_Extra_{idx:02d}_{_sanitize_token(slot.display_label)}{side_suffix}"
             disp = f"{slot.display_label} ({slot.side})" if slot.side else slot.display_label
-            items.append(
-                {
-                    "raw_name": raw_name,
-                    "frame_name": f"MorphRig_Frame_Extra_{idx:02d}",
-                    "x": x,
-                    "y": y,
-                    "slot": slot,
-                    "palette": _palette_for(slot.row, slot.side),
-                }
-            )
-            labels.append(TextLabelSpec(disp, x + travel + label_pad, y - label_size * 0.35, label_size, align_x="LEFT"))
-            if col == 1 or pos == len(row_slots) - 1:
-                y_cursor -= row_step
+            item = {
+                "raw_name": raw_name,
+                "frame_name": f"MorphRig_Frame_Extra_{idx:02d}",
+                "col": col_idx,
+                "x": 0.0,
+                "y": y_cursor,
+                "slot": slot,
+                "palette": _palette_for(slot.row, slot.side),
+            }
+            raw_entries.append(("item", col_idx, y_cursor, item, disp))
+            col_max_chars[col_idx] = max(col_max_chars.get(col_idx, 5), len(disp))
+            lowest_y = min(lowest_y, y_cursor)
+            y_cursor -= row_step
         y_cursor -= header_gap * 0.45
 
-    max_x = x_start + max_col_used * col_w + travel + label_pad + est_label_w
-    min_z = min(0.0, y_cursor)
+    num_cols = col_idx + 1
+    col_widths = []
+    col_est_label_ws = []
+    for c in range(num_cols):
+        est_w = 0.68 * label_size * max(5, col_max_chars.get(c, 5))
+        col_est_label_ws.append(est_w)
+        col_widths.append(travel + label_pad + est_w + diamond_r + col_gap)
+
+    x_offsets = []
+    acc_x = x_start
+    for cw in col_widths:
+        x_offsets.append(acc_x)
+        acc_x += cw
+
+    items = []
+    labels = []
+    for entry in raw_entries:
+        if entry[0] == "header":
+            _, c, y, text = entry
+            labels.append(TextLabelSpec(text, x_offsets[c], y, header_size, align_x="LEFT"))
+        else:
+            _, c, y, item, disp = entry
+            item["x"] = x_offsets[c]
+            items.append(item)
+            labels.append(TextLabelSpec(disp, x_offsets[c] + travel + label_pad, y - label_size * 0.35, label_size, align_x="LEFT"))
+
+    max_x = x_offsets[-1] + col_widths[-1] - col_gap
+    min_z = min(0.0, lowest_y - row_step * 0.5)
     max_z = m["total_h"]
     return {
         "items": items,
         "labels": labels,
         "travel": travel,
         "rows": idx,
-        "col_step": col_w,
-        "est_label_w": est_label_w,
+        "num_cols": num_cols,
+        "col_widths": col_widths,
+        "col_step": max(col_widths),
+        "est_label_w": max(col_est_label_ws),
         "label_pad": label_pad,
         "diamond_r": diamond_r,
         "max_x": max_x,
@@ -2100,6 +2152,59 @@ def _hide_unbound_onface_bones(armature, onface_names: dict, bindings_by_key: di
             pb.bone.hide = bname not in bound_of
 
 
+def _apply_mode2_dynamic_onface_limits(armature, onface_names: dict, bindings_by_key: dict) -> None:
+    """Lock unused axes and clamp dead travel directions on every MorphRig_OF_* bone."""
+    bone_axes: dict[str, dict] = {}
+    for sources in bindings_by_key.values():
+        for (_arm, bname, travel, axis, direction) in sources:
+            if not bname.startswith("MorphRig_OF_"):
+                continue
+            info = bone_axes.setdefault(
+                bname,
+                {"px": 0.0, "nx": 0.0, "py": 0.0, "ny": 0.0},
+            )
+            tr = max(float(travel), 0.0)
+            if axis == "LOC_X":
+                if direction >= 0.0:
+                    info["px"] = max(info["px"], tr)
+                else:
+                    info["nx"] = max(info["nx"], tr)
+            elif axis == "LOC_Y":
+                if direction >= 0.0:
+                    info["py"] = max(info["py"], tr)
+                else:
+                    info["ny"] = max(info["ny"], tr)
+
+    pose_bones = getattr(getattr(armature, "pose", None), "bones", None)
+    if pose_bones is None:
+        return
+
+    for bname in onface_names.values():
+        pb = pose_bones.get(bname)
+        if pb is None:
+            continue
+        info = bone_axes.get(bname, {"px": 0.0, "nx": 0.0, "py": 0.0, "ny": 0.0})
+        has_x = (info["px"] > 0.0) or (info["nx"] > 0.0)
+        has_y = (info["py"] > 0.0) or (info["ny"] > 0.0)
+        pb.lock_location = (not has_x, not has_y, True)
+
+        limit = pb.constraints.get(LIMIT_CONSTRAINT_NAME)
+        if limit is None:
+            limit = pb.constraints.new("LIMIT_LOCATION")
+            limit.name = LIMIT_CONSTRAINT_NAME
+            limit.owner_space = "LOCAL"
+            limit.use_transform_limit = True
+            limit.use_min_x = limit.use_max_x = True
+            limit.use_min_y = limit.use_max_y = True
+            limit.use_min_z = limit.use_max_z = True
+        limit.min_x = -info["nx"] if info["nx"] > 0.0 else 0.0
+        limit.max_x = info["px"] if info["px"] > 0.0 else 0.0
+        limit.min_y = -info["ny"] if info["ny"] > 0.0 else 0.0
+        limit.max_y = info["py"] if info["py"] > 0.0 else 0.0
+        limit.min_z = 0.0
+        limit.max_z = 0.0
+
+
 def _create_m2_outer_board_frame(char_name: str, m: dict, overflow: dict, widget_coll):
     """Create a selectable outer rectangular wire frame wrapping Mode 2 side board + overflow bank."""
     pad = 0.022 * m["scale"]
@@ -2117,37 +2222,108 @@ def _create_m2_outer_board_frame(char_name: str, m: dict, overflow: dict, widget
     )
 
 
-def _mode2_pick_preset_slots(slots: Sequence[ControlSlot], max_count: int = 6) -> list:
-    """Select top quick-expression preset slots for the under-chin yellow pill bar."""
-    preferred = (
-        ("Emotes", "Star"),
-        ("Emotes", "Heart"),
-        ("Emotes", "Blush"),
-        ("Emotes", "Tears"),
-        ("Emotes", "Sweat"),
-        ("Emotes", "Dizzy"),
-        ("Eyes", "Smile"),
-        ("Eyes", "Calm"),
-        ("Eyes", "Wide"),
-        ("Lips", "Smile"),
-        ("Lips", "Cat"),
-        ("Lips", "Tongue Out"),
-        ("Lips", "Tongue Side"),
-        ("Lips", "Tongue"),
-        ("Eyebrows", "Happy"),
-        ("Eyebrows", "Angry"),
-    )
-    picked = []
-    seen = set()
-    for row, lbl in preferred:
-        for slot in slots:
-            if slot.row == row and slot.display_label == lbl and slot.shape_key_name not in seen:
-                picked.append(slot)
+_MODE2_COMPOUND_PRESET_RECIPES: tuple[tuple[str, str, tuple[tuple[str, tuple[str, ...]], ...]], ...] = (
+    (
+        "happy",
+        "smile",
+        (
+            ("Eyes", ("Smile", "Smile 2", "Calm")),
+            ("Eyebrows", ("Happy", "Up")),
+            ("Lips", ("Smile", "Smile 1", "Smile 2")),
+        ),
+    ),
+    (
+        "angry",
+        "angry",
+        (
+            ("Eyebrows", ("Angry", "Angry 2", "Furrow", "Serious")),
+            ("Eyes", ("Sharp", "Sharp 2", "Jito")),
+            ("Lips", ("Frown", "Frown 2", "Narrow")),
+            ("Emotes", ("Vein",)),
+        ),
+    ),
+    (
+        "sad",
+        "sad",
+        (
+            ("Eyebrows", ("Sad", "Sad 2", "Down")),
+            ("Eyes", ("Calm", "Pain", "Jito")),
+            ("Lips", ("Frown", "Frown 2", "Narrow")),
+            ("Emotes", ("Tears",)),
+        ),
+    ),
+    (
+        "surprised",
+        "surprised",
+        (
+            ("Eyebrows", ("Up", "Happy")),
+            ("Eyes", ("Wide",)),
+            ("Vowels", ("O", "A")),
+            ("Lips", ("Mouth Open",)),
+            ("Emotes", ("Bang", "Sweat")),
+        ),
+    ),
+    (
+        "smug",
+        "wink_cat",
+        (
+            ("Eyes", ("Wink", "Wink 2", "Jito")),
+            ("Lips", ("Cat", "Tongue Out", "Tongue", "Smile 2", "Smile")),
+            ("Eyebrows", ("Serious", "Happy")),
+        ),
+    ),
+    (
+        "blush",
+        "blush",
+        (
+            ("Emotes", ("Blush", "Cheek", "Heart", "Star")),
+            ("Eyes", ("Smile", "Calm", "Wink")),
+            ("Eyebrows", ("Sad", "Happy")),
+            ("Lips", ("Smile", "Cat", "Narrow")),
+        ),
+    ),
+    (
+        "sleepy",
+        "jito",
+        (
+            ("Eyes", ("Jito", "Jito 2", "Half-Closed", "Calm")),
+            ("Eyebrows", ("Down", "Serious")),
+            ("Lips", ("Narrow", "Frown")),
+            ("Emotes", ("Dark", "Shadow")),
+        ),
+    ),
+    (
+        "excited",
+        "starry",
+        (
+            ("Emotes", ("Star", "Heart", "Highlight")),
+            ("Eyes", ("Wide", "Smile")),
+            ("Eyebrows", ("Up", "Happy")),
+            ("Vowels", ("A",)),
+            ("Lips", ("Smile 2", "Cat")),
+        ),
+    ),
+)
+
+
+def _mode2_build_compound_presets(slots: Sequence[ControlSlot]) -> list[dict]:
+    """Build 8 compound multi-shape-key quick expression presets (JP/CN/EN safe)."""
+    presets = []
+    for preset_id, icon_type, groups in _MODE2_COMPOUND_PRESET_RECIPES:
+        matched = []
+        seen = set()
+        has_vowel_open = False
+        for row, labels in groups:
+            if preset_id == "surprised" and row == "Lips" and has_vowel_open:
+                continue
+            slot = _mode2_pick_any_slot(slots, row, labels)
+            if slot is not None and slot.shape_key_name not in seen:
+                matched.append(slot)
                 seen.add(slot.shape_key_name)
-                break
-        if len(picked) >= max_count:
-            return picked
-    return picked
+                if row == "Vowels":
+                    has_vowel_open = True
+        presets.append({"id": preset_id, "icon": icon_type, "slots": matched})
+    return presets
 
 
 def _mode2_pick_any_slot(
@@ -2354,11 +2530,12 @@ def _mode2_bind_all_controls(
     jaw_slot = _mode2_pick_any_slot(slots, "Vowels", ("A", "E")) or _mode2_pick_any_slot(slots, "Lips", ("Tongue Out", "Tongue Side", "Tongue", "Mouth Open", "Mouth Down", "Mouth Up", "Mouth Shift"))
     _reg_of(onface_names["jaw"], jaw_slot, "LOC_Y", of_travel, -1.0, "THEME09")
 
-    # Under-chin quick preset pills (yellow)
-    for idx, slot in enumerate(preset_slots, start=1):
+    # Under-chin compound quick expression preset pills (yellow)
+    for idx, preset in enumerate(preset_slots, start=1):
         pkey = f"preset_{idx}"
         if pkey in onface_names:
-            _reg_of(onface_names[pkey], slot, "LOC_Y", of_travel, 1.0, "THEME09")
+            for slot in preset["slots"]:
+                _reg_of(onface_names[pkey], slot, "LOC_Y", of_travel, 1.0, "THEME09")
 
     return joy_bindings, joy_fader_map, of_bindings, of_fader_map, used_keys, bindings_by_key
 
@@ -2507,7 +2684,7 @@ def _build_mode2_embedded(
                     + (vec.z * local_scale) * axis_z
                 )
 
-            preset_slots = _mode2_pick_preset_slots(slots, max_count=6)
+            preset_slots = _mode2_build_compound_presets(slots)
             for s_code, s_low in (("R", "r"), ("L", "l")):
                 bm_name, bm_eb = _add_bone(f"MorphRig_OF_Brow_Master_{s_code}", _of_pt(of_pos[f"brow_mid_{s_low}"]), of_root)
                 onface_names[f"brow_master_{s_low}"] = bm_name
@@ -2528,10 +2705,14 @@ def _build_mode2_embedded(
             onface_names["jaw"], _ = _add_bone("MorphRig_OF_Jaw", _of_pt(of_pos["jaw"]), of_root)
             n_presets = len(preset_slots)
             if n_presets:
-                pill_step = of_pos["inter_eye_dist"] * 0.28
-                x0 = -0.5 * (n_presets - 1) * pill_step
+                pill_step_x = of_pos["inter_eye_dist"] * 0.28
+                pill_step_z = of_pos["inter_eye_dist"] * 0.14
                 for idx in range(1, n_presets + 1):
-                    pvec = Vector((x0 + (idx - 1) * pill_step, of_pos["preset_y"], of_pos["preset_z"]))
+                    row_idx = (idx - 1) // 4
+                    col_idx = (idx - 1) % 4
+                    row_count = min(4, n_presets - row_idx * 4)
+                    x0 = -0.5 * (row_count - 1) * pill_step_x
+                    pvec = Vector((x0 + col_idx * pill_step_x, of_pos["preset_y"], of_pos["preset_z"] - row_idx * pill_step_z))
                     onface_names[f"preset_{idx}"], _ = _add_bone(f"MorphRig_OF_Preset_{idx}", _of_pt(pvec), of_root)
 
         _set_object_mode(context, embed_arm, "POSE")
@@ -2611,9 +2792,9 @@ def _build_mode2_embedded(
             ("lid_upper_l", widgets["of_lid_upper"], "THEME01", M2_OF_EYES_COLLECTION),
             ("lid_lower_r", widgets["of_lid_lower"], "THEME01", M2_OF_EYES_COLLECTION),
             ("lid_lower_l", widgets["of_lid_lower"], "THEME01", M2_OF_EYES_COLLECTION),
-            ("center_1", widgets["of_center_pill"], "THEME01", M2_OF_EXTRAS_COLLECTION),
-            ("center_2", widgets["of_center_pill"], "THEME01", M2_OF_EXTRAS_COLLECTION),
-            ("center_3", widgets["of_center_pill"], "THEME01", M2_OF_EXTRAS_COLLECTION),
+            ("center_1", widgets["of_center_furrow"], "THEME01", M2_OF_EXTRAS_COLLECTION),
+            ("center_2", widgets["of_center_star"], "THEME01", M2_OF_EXTRAS_COLLECTION),
+            ("center_3", widgets["of_center_blush"], "THEME01", M2_OF_EXTRAS_COLLECTION),
             ("mouth_center", widgets["of_mouth_rect"], "THEME01", M2_OF_MOUTH_COLLECTION),
             ("mouth_corner_r", widgets["of_arrow_box"], "THEME01", M2_OF_MOUTH_COLLECTION),
             ("mouth_corner_l", widgets["of_arrow_box"], "THEME01", M2_OF_MOUTH_COLLECTION),
@@ -2624,8 +2805,9 @@ def _build_mode2_embedded(
                 ("cheek_r", widgets["of_cheek"], "THEME04", M2_OF_EXTRAS_COLLECTION),
                 ("cheek_l", widgets["of_cheek"], "THEME04", M2_OF_EXTRAS_COLLECTION),
             ])
-        for idx in range(1, len(preset_slots) + 1):
-            of_specs.append((f"preset_{idx}", widgets["of_preset_pill"], "THEME09", M2_OF_EXTRAS_COLLECTION))
+        for idx, preset in enumerate(preset_slots, start=1):
+            wgt_key = f"of_preset_{preset['icon']}"
+            of_specs.append((f"preset_{idx}", widgets[wgt_key], "THEME09", M2_OF_EXTRAS_COLLECTION))
         for key, wgt, pal, coll_name in of_specs:
             pb = pose_bones[onface_names[key]]
             _configure_constrained_pose_bone(pb, wgt, (False, False, True), (-ot, -ot, 0.0), (ot, ot, 0.0))
@@ -2724,6 +2906,7 @@ def _build_mode2_embedded(
         for sk_name, sources in bindings_by_key.items():
             compat.bind_multi_fader_driver(target_mesh, sk_name, sources)
 
+        _apply_mode2_dynamic_onface_limits(embed_arm, onface_names, bindings_by_key)
         _hide_unbound_onface_bones(embed_arm, onface_names, bindings_by_key)
 
         all_bindings = joy_bindings + of_bindings
@@ -2916,7 +3099,7 @@ def _build_mode2_standalone(
             joy_names["corner_l"], _ = _add_jbone("MorphRig_Joy_Corner_L", *m["corner_l_pos"], root_eb)
 
             of_root_name, of_root_eb = _add_ofbone("MorphRig_FaceOverlay_Root", Vector((0.0, 0.0, 0.0)), None, 0.04 * m["scale"])
-            preset_slots = _mode2_pick_preset_slots(slots, max_count=6)
+            preset_slots = _mode2_build_compound_presets(slots)
             for s_code, s_low in (("R", "r"), ("L", "l")):
                 bm_name, bm_eb = _add_ofbone(f"MorphRig_OF_Brow_Master_{s_code}", of_pos[f"brow_mid_{s_low}"], of_root_eb)
                 onface_names[f"brow_master_{s_low}"] = bm_name
@@ -2937,10 +3120,14 @@ def _build_mode2_standalone(
             onface_names["jaw"], _ = _add_ofbone("MorphRig_OF_Jaw", of_pos["jaw"], of_root_eb)
             n_presets = len(preset_slots)
             if n_presets:
-                pill_step = of_pos["inter_eye_dist"] * 0.28
-                x0 = -0.5 * (n_presets - 1) * pill_step
+                pill_step_x = of_pos["inter_eye_dist"] * 0.28
+                pill_step_z = of_pos["inter_eye_dist"] * 0.14
                 for idx in range(1, n_presets + 1):
-                    pvec = Vector((x0 + (idx - 1) * pill_step, of_pos["preset_y"], of_pos["preset_z"]))
+                    row_idx = (idx - 1) // 4
+                    col_idx = (idx - 1) % 4
+                    row_count = min(4, n_presets - row_idx * 4)
+                    x0 = -0.5 * (row_count - 1) * pill_step_x
+                    pvec = Vector((x0 + col_idx * pill_step_x, of_pos["preset_y"], of_pos["preset_z"] - row_idx * pill_step_z))
                     onface_names[f"preset_{idx}"], _ = _add_ofbone(f"MorphRig_OF_Preset_{idx}", pvec, of_root_eb)
 
         _set_object_mode(context, board, "POSE")
@@ -3004,9 +3191,9 @@ def _build_mode2_standalone(
             ("lid_upper_l", widgets["of_lid_upper"], "THEME01", M2_OF_EYES_COLLECTION),
             ("lid_lower_r", widgets["of_lid_lower"], "THEME01", M2_OF_EYES_COLLECTION),
             ("lid_lower_l", widgets["of_lid_lower"], "THEME01", M2_OF_EYES_COLLECTION),
-            ("center_1", widgets["of_center_pill"], "THEME01", M2_OF_EXTRAS_COLLECTION),
-            ("center_2", widgets["of_center_pill"], "THEME01", M2_OF_EXTRAS_COLLECTION),
-            ("center_3", widgets["of_center_pill"], "THEME01", M2_OF_EXTRAS_COLLECTION),
+            ("center_1", widgets["of_center_furrow"], "THEME01", M2_OF_EXTRAS_COLLECTION),
+            ("center_2", widgets["of_center_star"], "THEME01", M2_OF_EXTRAS_COLLECTION),
+            ("center_3", widgets["of_center_blush"], "THEME01", M2_OF_EXTRAS_COLLECTION),
             ("mouth_center", widgets["of_mouth_rect"], "THEME01", M2_OF_MOUTH_COLLECTION),
             ("mouth_corner_r", widgets["of_arrow_box"], "THEME01", M2_OF_MOUTH_COLLECTION),
             ("mouth_corner_l", widgets["of_arrow_box"], "THEME01", M2_OF_MOUTH_COLLECTION),
@@ -3017,8 +3204,9 @@ def _build_mode2_standalone(
                 ("cheek_r", widgets["of_cheek"], "THEME04", M2_OF_EXTRAS_COLLECTION),
                 ("cheek_l", widgets["of_cheek"], "THEME04", M2_OF_EXTRAS_COLLECTION),
             ])
-        for idx in range(1, len(preset_slots) + 1):
-            of_specs.append((f"preset_{idx}", widgets["of_preset_pill"], "THEME09", M2_OF_EXTRAS_COLLECTION))
+        for idx, preset in enumerate(preset_slots, start=1):
+            wgt_key = f"of_preset_{preset['icon']}"
+            of_specs.append((f"preset_{idx}", widgets[wgt_key], "THEME09", M2_OF_EXTRAS_COLLECTION))
         for key, wgt, pal, coll_name in of_specs:
             pb = board.pose.bones[onface_names[key]]
             _configure_constrained_pose_bone(pb, wgt, (False, False, True), (-ot, -ot, 0.0), (ot, ot, 0.0))
@@ -3134,6 +3322,7 @@ def _build_mode2_standalone(
         for sk_name, sources in bindings_by_key.items():
             compat.bind_multi_fader_driver(target_mesh, sk_name, sources)
 
+        _apply_mode2_dynamic_onface_limits(board, onface_names, bindings_by_key)
         _hide_unbound_onface_bones(board, onface_names, bindings_by_key)
 
         # 3. Build outer board frame widget & merged labels for joystick board
@@ -3495,14 +3684,39 @@ def clear_mode2_sync_cache(board_name: Optional[str] = None) -> None:
         del _m2_bindings_cache[key]
 
 
+def _bone_has_location_keyframe(board_armature, bone_name: str, axis_idx: int, frame: float) -> bool:
+    anim_data = getattr(board_armature, "animation_data", None)
+    if anim_data is None or anim_data.action is None:
+        return False
+    paths = (f'pose.bones["{bone_name}"].location', f"pose.bones['{bone_name}'].location")
+    frame_f = float(frame)
+    for fc in compat.iter_action_fcurves(anim_data.action):
+        if fc.data_path in paths and int(getattr(fc, "array_index", -1)) == int(axis_idx):
+            for kp in fc.keyframe_points:
+                if abs(float(kp.co[0]) - frame_f) < 1e-3:
+                    return True
+    return False
+
+
 def sync_mode2_controls(scene) -> int:
     """Bi-directionally sync Mode 2 on-face and external board pose-bone values.
 
-    Guarded by _syncing_mode2 and _m2_sync_cache to avoid ping-pong or overhead
-    when no Mode 2 bone value changed.
+    Only runs when scene.morphrig.sync_mode2_controls is enabled and animation
+    playback is paused. Propagates keyframes onto synced peer bones when
+    Auto-Keying is active or the source bone already has a keyframe at the
+    current frame. Quick Presets (MorphRig_OF_Preset_*) are excluded so they
+    act as clean additive expression overrides.
     """
     global _syncing_mode2
     if _syncing_mode2 or scene is None:
+        return 0
+
+    settings = getattr(scene, "morphrig", None)
+    if settings is not None and not bool(getattr(settings, "sync_mode2_controls", False)):
+        return 0
+
+    screen = getattr(getattr(bpy, "context", None), "screen", None)
+    if screen is not None and bool(getattr(screen, "is_animation_playing", False)):
         return 0
 
     mode2_boards = [
@@ -3520,6 +3734,7 @@ def sync_mode2_controls(scene) -> int:
         grouped_by_key: dict[tuple[str, str], list] = {}
         channel_vals: dict[tuple[str, str, str], float] = {}
         channel_pbs: dict[tuple[str, str, str], object] = {}
+        channel_boards: dict[tuple[str, str, str], object] = {}
 
         for board in mode2_boards:
             mesh_name = board.get("morphrig_target_mesh", "")
@@ -3545,10 +3760,12 @@ def sync_mode2_controls(scene) -> int:
             pose_bones = board.pose.bones
             for entry in bindings:
                 bname = entry.get("bone", "")
+                if not bname or bname.startswith("MorphRig_OF_Preset_"):
+                    continue
                 sk_name = entry.get("shape_key", "")
                 axis = entry.get("axis", "LOC_Y")
                 axis_idx = _AXIS_TO_INDEX.get(axis)
-                if not bname or not sk_name or axis_idx is None:
+                if not sk_name or axis_idx is None:
                     continue
                 pb = pose_bones.get(bname)
                 if pb is None:
@@ -3557,6 +3774,7 @@ def sync_mode2_controls(scene) -> int:
                 val = float(pb.location[axis_idx])
                 channel_vals[ch_key] = val
                 channel_pbs[ch_key] = pb
+                channel_boards[ch_key] = board
                 grouped_by_key.setdefault((mesh_name, sk_name), []).append(
                     (
                         ch_key,
@@ -3582,6 +3800,9 @@ def sync_mode2_controls(scene) -> int:
         if not changed:
             return 0
 
+        frame_cur = float(getattr(scene, "frame_current", 1))
+        tool_settings = getattr(scene, "tool_settings", None)
+        auto_key = bool(getattr(tool_settings, "use_keyframe_insert_auto", False)) if tool_settings is not None else False
         updated = 0
         # For each shape key touched by a changed bone, push normalized value to peers.
         for _key_pair, entries in grouped_by_key.items():
@@ -3591,13 +3812,17 @@ def sync_mode2_controls(scene) -> int:
             if not changed_entries:
                 continue
             # Authoritative source is the bone with the largest change this tick.
-            src_key, _src_idx, src_travel, src_dir = max(changed_entries, key=lambda e: changed[e[0]])
+            src_key, src_idx, src_travel, src_dir = max(changed_entries, key=lambda e: changed[e[0]])
             src_val = channel_vals[src_key]
             norm = max(0.0, min(1.0, (src_val * src_dir) / max(src_travel, 1e-6)))
             # Only propagate if source moved in its active sign or returned toward 0 from it.
             prev_src = _m2_sync_cache.get(src_key, 0.0)
             if (src_val * src_dir) < -1e-5 and (prev_src * src_dir) < -1e-5:
                 continue
+
+            should_key_peers = auto_key or _bone_has_location_keyframe(
+                channel_boards[src_key], src_key[1], src_idx, frame_cur
+            )
 
             for peer_key, peer_idx, peer_travel, peer_dir in entries:
                 if peer_key == src_key or peer_key in changed:
@@ -3612,6 +3837,20 @@ def sync_mode2_controls(scene) -> int:
                     peer_pb.location[peer_idx] = target_val
                     channel_vals[peer_key] = target_val
                     updated += 1
+                    if should_key_peers and not peer_pb.lock_location[peer_idx]:
+                        peer_pb.keyframe_insert(
+                            data_path="location",
+                            index=peer_idx,
+                            frame=frame_cur,
+                            group=peer_key[1],
+                        )
+                elif should_key_peers and not peer_pb.lock_location[peer_idx]:
+                    peer_pb.keyframe_insert(
+                        data_path="location",
+                        index=peer_idx,
+                        frame=frame_cur,
+                        group=peer_key[1],
+                    )
 
         for ch_key, cur_val in channel_vals.items():
             _m2_sync_cache[ch_key] = cur_val
@@ -3851,8 +4090,12 @@ def key_all_sliders(context, board_armature, frame=None) -> int:
     boards = _companion_boards(board_armature)
     if not boards:
         return 0
+    scene = getattr(context, "scene", None)
+    settings = getattr(scene, "morphrig", None) if scene is not None else None
+    if settings is not None and bool(getattr(settings, "sync_mode2_controls", False)):
+        sync_mode2_controls(scene)
     if frame is None:
-        frame = context.scene.frame_current
+        frame = scene.frame_current
     count = 0
     for board in boards:
         for name in _fader_names(board):

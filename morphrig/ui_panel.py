@@ -272,6 +272,24 @@ class MORPHRIG_OT_toggle_kuchisync(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class MORPHRIG_OT_toggle_mode2_sync(bpy.types.Operator):
+    bl_idname = "morphrig.toggle_mode2_sync"
+    bl_label = "Sync Keyframes (On-Face <-> Board)"
+    bl_description = "Toggle live value mirroring and keyframe propagation between on-face controllers and the external board"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context: bpy.types.Context):
+        settings = getattr(context.scene, "morphrig", None)
+        if settings is None:
+            self.report({"WARNING"}, "MorphRig scene settings are unavailable.")
+            return {"CANCELLED"}
+        new_state = not bool(settings.sync_mode2_controls)
+        settings.sync_mode2_controls = new_state
+        status_text = "enabled" if new_state else "paused"
+        self.report({"INFO"}, f"Mode 2 Sync Keyframes {status_text}.")
+        return {"FINISHED"}
+
+
 class MORPHRIG_OT_reset_sliders(bpy.types.Operator):
     bl_idname = "morphrig.reset_sliders"
     bl_label = "Reset all sliders (0.0)"
@@ -693,6 +711,17 @@ class MORPHRIG_PT_main_panel(bpy.types.Panel):
                 depress=ks_enabled,
             )
 
+            if active_board.get("morphrig_board_mode") == "MODE_2":
+                sync_on = bool(settings.sync_mode2_controls)
+                sync_icon = safe_icon("UV_SYNC_SELECT" if sync_on else "UNLINKED")
+                sync_row = box3.row()
+                sync_row.operator(
+                    "morphrig.toggle_mode2_sync",
+                    text="Sync Keyframes (On-Face <-> Board)",
+                    icon=sync_icon,
+                    depress=sync_on,
+                )
+
             pose_row = box3.row(align=True)
             pose_row.operator(
                 "morphrig.reset_sliders",
@@ -729,6 +758,7 @@ _OPERATOR_CLASSES = (
     MORPHRIG_OT_scan_shape_keys,
     MORPHRIG_OT_generate_board,
     MORPHRIG_OT_toggle_kuchisync,
+    MORPHRIG_OT_toggle_mode2_sync,
     MORPHRIG_OT_reset_sliders,
     MORPHRIG_OT_key_all_sliders,
     MORPHRIG_OT_clear_keyframes,
