@@ -1612,16 +1612,33 @@ def test_board_mode_2_onface_and_joystick():
     bm_pb = rig_arm.pose.bones["MorphRig_OF_Brow_Master_R"]
     assert tuple(bm_pb.lock_location) == (False, False, True), "Brow_Master_R must keep 2D X+Y unlocked"
 
-    # Multi-column compact overflow bank layout test (36 dummy keys must wrap into >= 2 columns)
+    # Adaptive max-4-column overflow bank layout tests (36 keys <= 3 cols, 80 keys capped at 4 cols)
     sm_cls = morphrig.semantic_mapper.ControlSlot
-    many_slots = [
+    many_slots_36 = [
         sm_cls(row="Extra", display_label=f"Morph {i:02d}", side="", shape_key_name=f"morph_{i:02d}", priority=100 + i)
         for i in range(36)
     ]
-    ov_multi = rig_builder._plan_mode2_overflow_bank(many_slots, set(), rig_builder._plan_mode2_metrics(1.0))
-    assert ov_multi["num_cols"] >= 2, f"Expected multi-column wrap for 36 keys, got {ov_multi['num_cols']}"
-    assert ov_multi["min_z"] >= -0.02, f"Overflow bank should stay within joystick height budget, got min_z={ov_multi['min_z']}"
-    assert "(cont.)" in " ".join(lbl.text for lbl in ov_multi["labels"])
+    ov_36 = rig_builder._plan_mode2_overflow_bank(many_slots_36, set(), rig_builder._plan_mode2_metrics(1.0))
+    assert 2 <= ov_36["num_cols"] <= 3, f"Expected 2-3 cols for 36 keys, got {ov_36['num_cols']}"
+    assert "(cont.)" in " ".join(lbl.text for lbl in ov_36["labels"])
+
+    many_slots_80 = [
+        sm_cls(row="Eyes" if i % 2 == 0 else "Lips", display_label=f"Smile {i:02d}", side="", shape_key_name=f"m_{i:02d}", priority=100 + i)
+        for i in range(80)
+    ]
+    ov_80 = rig_builder._plan_mode2_overflow_bank(many_slots_80, set(), rig_builder._plan_mode2_metrics(1.0))
+    assert ov_80["num_cols"] == 4, f"Expected strictly 4 cols for 80 keys, got {ov_80['num_cols']}"
+    assert ov_80["min_z"] < 0.0, f"Expected 80-key 4-col bank to extend slightly below 0.0, got {ov_80['min_z']}"
+
+    # Overflow frame bones must use rectangular track box widgets and slider bones must use shared icon cap widgets
+    ov_frame_pb = next(pb for pb in rig_arm.pose.bones if pb.name.startswith("MorphRig_Frame_Extra_"))
+    ov_sld_pb = next(pb for pb in rig_arm.pose.bones if pb.name.startswith("MorphRig_Sld_Extra_"))
+    assert ov_frame_pb.custom_shape is not None and "_Overflow_Track" in ov_frame_pb.custom_shape.name
+    assert len(ov_frame_pb.custom_shape.data.vertices) == 4
+    assert ov_sld_pb.custom_shape is not None and "_Cap_" in ov_sld_pb.custom_shape.name
+    assert ov_sld_pb.custom_shape.data.vertices and len(ov_sld_pb.custom_shape.data.vertices) >= 9
+    if hasattr(ov_sld_pb, "custom_shape_wire_width"):
+        assert abs(ov_sld_pb.custom_shape_wire_width - 2.0) < 1e-4
 
     # KuchiSync passthrough releases & rebinds Mode 2 vowel keys
     vowel_keys = json.loads(rig_arm["morphrig_vowel_keys"])

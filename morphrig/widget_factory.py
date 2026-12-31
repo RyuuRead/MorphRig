@@ -619,6 +619,151 @@ def create_m2_of_mouth_rect_widget(
     return _create_wire_object(name, verts, edges, [], collection)
 
 
+def create_m2_overflow_track_box_widget(
+    name: str,
+    travel: float,
+    box_h: float,
+    cap_size: float,
+    collection,
+) -> bpy.types.Object:
+    """Sleek horizontal rectangular wireframe track box for Mode 2 overflow sliders."""
+    half_cap = float(cap_size) * 0.52
+    hh = float(box_h) * 0.5
+    x0 = -half_cap
+    x1 = float(travel) + half_cap
+    verts = [
+        (x0, -hh, 0.0),
+        (x1, -hh, 0.0),
+        (x1, hh, 0.0),
+        (x0, hh, 0.0),
+    ]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
+def _rounded_square_outline(size: float, bevel: float = 0.22):
+    hs = float(size) * 0.5
+    b = hs * float(bevel)
+    pts = [
+        (-hs + b, -hs), (hs - b, -hs),
+        (hs, -hs + b), (hs, hs - b),
+        (hs - b, hs), (-hs + b, hs),
+        (-hs, hs - b), (-hs, -hs + b),
+    ]
+    verts = [(x, y, 0.0) for x, y in pts]
+    edges = [(i, (i + 1) % 8) for i in range(8)]
+    return verts, edges
+
+
+def create_m2_overflow_icon_cap_widget(
+    name: str,
+    size: float,
+    icon_type: str,
+    collection,
+) -> bpy.types.Object:
+    """Rounded-square slider cap with a miniature 2D wireframe pictogram inside."""
+    verts, edges = _rounded_square_outline(size, bevel=0.28)
+    r = float(size) * 0.30
+
+    if icon_type == "brow_happy":
+        _add_polyline(verts, edges, [(-r * 0.95, -r * 0.25), (0.0, r * 0.55), (r * 0.95, -r * 0.25)])
+    elif icon_type == "brow_angry":
+        _add_polyline(verts, edges, [(-r * 0.95, r * 0.52), (r * 0.95, -r * 0.36)])
+    elif icon_type == "brow_sad":
+        _add_polyline(verts, edges, [(-r * 0.95, -r * 0.36), (r * 0.95, r * 0.52)])
+    elif icon_type == "brow_up":
+        _add_polyline(verts, edges, [(-r * 0.90, 0.0), (0.0, r * 0.78), (r * 0.90, 0.0)])
+    elif icon_type == "brow_down":
+        _add_polyline(verts, edges, [(-r * 0.95, -r * 0.22), (r * 0.95, -r * 0.22)])
+    elif icon_type == "brow_furrow":
+        _add_polyline(verts, edges, [(-r * 0.36, -r * 0.68), (-r * 0.36, r * 0.68)])
+        _add_polyline(verts, edges, [(r * 0.36, -r * 0.68), (r * 0.36, r * 0.68)])
+    elif icon_type == "brow_default":
+        _add_polyline(verts, edges, [(-r * 0.95, -r * 0.08), (0.0, r * 0.28), (r * 0.95, -r * 0.08)])
+    elif icon_type == "eye_wink":
+        _add_polyline(verts, edges, [(-r * 0.72, r * 0.65), (r * 0.68, 0.0), (-r * 0.72, -r * 0.65)])
+    elif icon_type == "eye_smile":
+        arc = [(-r * 0.92 + r * 1.84 * (i / 4.0), -r * 0.32 + r * 0.88 * math.sin(math.pi * i / 4.0)) for i in range(5)]
+        _add_polyline(verts, edges, arc)
+    elif icon_type == "eye_jito":
+        _add_polyline(verts, edges, [(-r * 0.95, r * 0.32), (r * 0.95, r * 0.32)])
+        arc = [(-r * 0.75 + r * 1.50 * (i / 4.0), r * 0.32 - r * 0.82 * math.sin(math.pi * i / 4.0)) for i in range(5)]
+        _add_polyline(verts, edges, arc)
+    elif icon_type == "eye_wide":
+        ring = [(r * 0.78 * math.cos(2.0 * math.pi * i / 8.0), r * 0.78 * math.sin(2.0 * math.pi * i / 8.0)) for i in range(8)]
+        _add_polyline(verts, edges, ring, closed=True)
+    elif icon_type == "eye_pupil":
+        ring = [(r * 0.82 * math.cos(2.0 * math.pi * i / 8.0), r * 0.82 * math.sin(2.0 * math.pi * i / 8.0)) for i in range(8)]
+        _add_polyline(verts, edges, ring, closed=True)
+        pr = r * 0.28
+        _add_polyline(verts, edges, [(0.0, pr), (pr, 0.0), (0.0, -pr), (-pr, 0.0)], closed=True)
+    elif icon_type == "eye_close":
+        _add_polyline(verts, edges, [(-r * 0.92, 0.0), (r * 0.92, 0.0)])
+    elif icon_type == "eye_default":
+        _add_polyline(verts, edges, [(-r * 0.95, 0.0), (0.0, r * 0.56), (r * 0.95, 0.0), (0.0, -r * 0.56)], closed=True)
+    elif icon_type == "lip_smile":
+        arc = [(-r * 0.90 + r * 1.80 * (i / 4.0), r * 0.18 - r * 0.78 * math.sin(math.pi * i / 4.0)) for i in range(5)]
+        _add_polyline(verts, edges, arc)
+    elif icon_type == "lip_cat":
+        _add_polyline(verts, edges, [(-r * 0.95, r * 0.22), (-r * 0.48, -r * 0.52), (0.0, r * 0.12), (r * 0.48, -r * 0.52), (r * 0.95, r * 0.22)])
+    elif icon_type == "lip_frown":
+        arc = [(-r * 0.90 + r * 1.80 * (i / 4.0), -r * 0.28 + r * 0.78 * math.sin(math.pi * i / 4.0)) for i in range(5)]
+        _add_polyline(verts, edges, arc)
+    elif icon_type == "lip_triangle":
+        _add_polyline(verts, edges, [(-r * 0.75, -r * 0.55), (r * 0.75, -r * 0.55), (0.0, r * 0.68)], closed=True)
+    elif icon_type == "lip_box":
+        _add_polyline(verts, edges, [(-r * 0.72, -r * 0.42), (r * 0.72, -r * 0.42), (r * 0.72, r * 0.42), (-r * 0.72, r * 0.42)], closed=True)
+    elif icon_type == "lip_tongue":
+        _add_polyline(verts, edges, [(-r * 0.85, r * 0.28), (r * 0.85, r * 0.28)])
+        arc = [(-r * 0.42 + r * 0.84 * (i / 4.0), r * 0.28 - r * 0.92 * math.sin(math.pi * i / 4.0)) for i in range(5)]
+        _add_polyline(verts, edges, arc)
+    elif icon_type == "lip_default":
+        _add_polyline(verts, edges, [(-r * 0.88, 0.0), (r * 0.88, 0.0)])
+    elif icon_type == "vowel_a":
+        ring = [(r * 0.52 * math.cos(2.0 * math.pi * i / 8.0), r * 0.85 * math.sin(2.0 * math.pi * i / 8.0)) for i in range(8)]
+        _add_polyline(verts, edges, ring, closed=True)
+    elif icon_type == "vowel_i":
+        ring = [(r * 0.90 * math.cos(2.0 * math.pi * i / 8.0), r * 0.34 * math.sin(2.0 * math.pi * i / 8.0)) for i in range(8)]
+        _add_polyline(verts, edges, ring, closed=True)
+    elif icon_type == "vowel_u":
+        ring = [(r * 0.40 * math.cos(2.0 * math.pi * i / 6.0), r * 0.40 * math.sin(2.0 * math.pi * i / 6.0)) for i in range(6)]
+        _add_polyline(verts, edges, ring, closed=True)
+    elif icon_type == "vowel_e":
+        ring = [(r * 0.80 * math.cos(2.0 * math.pi * i / 8.0), r * 0.50 * math.sin(2.0 * math.pi * i / 8.0)) for i in range(8)]
+        _add_polyline(verts, edges, ring, closed=True)
+    elif icon_type == "vowel_o":
+        ring = [(r * 0.68 * math.cos(2.0 * math.pi * i / 8.0), r * 0.68 * math.sin(2.0 * math.pi * i / 8.0)) for i in range(8)]
+        _add_polyline(verts, edges, ring, closed=True)
+    elif icon_type == "emote_star":
+        sr, ir = r * 0.88, r * 0.30
+        star = [
+            ((sr if i % 2 == 0 else ir) * math.cos(i * math.pi * 0.25), (sr if i % 2 == 0 else ir) * math.sin(i * math.pi * 0.25))
+            for i in range(8)
+        ]
+        _add_polyline(verts, edges, star, closed=True)
+    elif icon_type == "emote_heart":
+        _add_polyline(verts, edges, [
+            (0.0, -r * 0.72), (-r * 0.82, r * 0.12), (-r * 0.45, r * 0.68),
+            (0.0, r * 0.25), (r * 0.45, r * 0.68), (r * 0.82, r * 0.12),
+        ], closed=True)
+    elif icon_type == "emote_blush":
+        for ox in (-r * 0.52, 0.0, r * 0.52):
+            _add_polyline(verts, edges, [(ox - r * 0.24, -r * 0.58), (ox + r * 0.24, r * 0.58)])
+    elif icon_type == "emote_sweat":
+        _add_polyline(verts, edges, [(0.0, r * 0.82), (r * 0.48, -r * 0.22), (0.0, -r * 0.72), (-r * 0.48, -r * 0.22)], closed=True)
+    elif icon_type == "emote_dizzy":
+        _add_polyline(verts, edges, [(-r * 0.65, -r * 0.65), (r * 0.65, r * 0.65)])
+        _add_polyline(verts, edges, [(-r * 0.65, r * 0.65), (r * 0.65, -r * 0.65)])
+    elif icon_type == "emote_dark":
+        for ox in (-r * 0.48, 0.0, r * 0.48):
+            _add_polyline(verts, edges, [(ox, -r * 0.68), (ox, r * 0.68)])
+    else:
+        dr = r * 0.68
+        _add_polyline(verts, edges, [(0.0, dr), (dr, 0.0), (0.0, -dr), (-dr, 0.0)], closed=True)
+
+    return _create_wire_object(name, verts, edges, [], collection)
+
+
 def create_m2_of_jaw_arc_widget(
     name: str,
     width: float,

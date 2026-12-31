@@ -1694,6 +1694,8 @@ def _mode2_create_widgets(
     of_scale: Optional[float] = None,
     overflow_travel: Optional[float] = None,
 ) -> dict:
+    import math
+
     s = m["scale"]
     fs = s if of_scale is None else float(of_scale)
     ov_travel = m["slider_travel"] if overflow_travel is None else float(overflow_travel)
@@ -1989,8 +1991,85 @@ def _detect_mode2_face_landmarks(
     }
 
 
+def _m2_classify_overflow_icon(slot: ControlSlot) -> str:
+    """Pick a lightweight wireframe icon pictogram key for an overflow slider cap."""
+    row = slot.row
+    lbl = slot.display_label.lower()
+    if row == "Eyebrows":
+        if any(t in lbl for t in ("happy", "smile", "cheer")):
+            return "brow_happy"
+        if any(t in lbl for t in ("angry", "serious")):
+            return "brow_angry"
+        if any(t in lbl for t in ("sad", "grieve", "embarrass")):
+            return "brow_sad"
+        if "up" in lbl:
+            return "brow_up"
+        if "down" in lbl:
+            return "brow_down"
+        if "furrow" in lbl:
+            return "brow_furrow"
+        return "brow_default"
+    if row == "Eyes":
+        if "wink" in lbl or "wince" in lbl:
+            return "eye_wink"
+        if any(t in lbl for t in ("smile", "calm", "happy")):
+            return "eye_smile"
+        if any(t in lbl for t in ("jito", "sharp", "half")):
+            return "eye_jito"
+        if any(t in lbl for t in ("pupil", "iris", "highlight")):
+            return "eye_pupil"
+        if any(t in lbl for t in ("wide", "shock", "big")):
+            return "eye_wide"
+        if any(t in lbl for t in ("close", "blink", "hide", "lid")):
+            return "eye_close"
+        return "eye_default"
+    if row == "Lips":
+        if "cat" in lbl or "ω" in lbl:
+            return "lip_cat"
+        if "tongue" in lbl:
+            return "lip_tongue"
+        if "triangle" in lbl:
+            return "lip_triangle"
+        if "box" in lbl:
+            return "lip_box"
+        if any(t in lbl for t in ("frown", "sad", "pout", "down")):
+            return "lip_frown"
+        if any(t in lbl for t in ("smile", "grin", "happy", "up")):
+            return "lip_smile"
+        return "lip_default"
+    if row == "Vowels":
+        if lbl.startswith("a") or "open" in lbl:
+            return "vowel_a"
+        if lbl.startswith("i"):
+            return "vowel_i"
+        if lbl.startswith("u"):
+            return "vowel_u"
+        if lbl.startswith("e"):
+            return "vowel_e"
+        if lbl.startswith("o"):
+            return "vowel_o"
+        return "vowel_o"
+    if row == "Emotes":
+        if "star" in lbl:
+            return "emote_star"
+        if "heart" in lbl:
+            return "emote_heart"
+        if any(t in lbl for t in ("blush", "cheek", "shy")):
+            return "emote_blush"
+        if "sweat" in lbl:
+            return "emote_sweat"
+        if any(t in lbl for t in ("dizzy", "spiral", "ring")):
+            return "emote_dizzy"
+        if any(t in lbl for t in ("dark", "gloom", "dread", "shadow")):
+            return "emote_dark"
+        return "emote_star"
+    return "default"
+
+
 def _plan_mode2_overflow_bank(slots: Sequence[ControlSlot], used_keys: set, m: dict) -> dict:
-    """Layout a compact multi-column slider bank (column-major) for all remaining enabled keys."""
+    """Layout an adaptive compact slider bank (capped at max 4 columns) for remaining enabled keys."""
+    import math
+
     s = m["scale"]
     overflow_slots = [slot for slot in slots if slot.shape_key_name not in used_keys]
     if not overflow_slots:
@@ -2001,19 +2080,27 @@ def _plan_mode2_overflow_bank(slots: Sequence[ControlSlot], used_keys: set, m: d
         row_name = slot.row if slot.row in ROW_ORDER else "Extra"
         grouped.setdefault(row_name, []).append(slot)
 
-    travel = 0.044 * s
-    label_size = 0.0105 * s
-    header_size = 0.0125 * s
-    label_pad = 0.012 * s
-    diamond_r = m["diamond_r"] * 0.68
-    col_gap = 0.036 * s
-    row_step = 0.022 * s
-    header_gap = 0.020 * s
-    x_start = m["total_w"] + 0.042 * s
-    y_top = m["total_h"] - 0.014 * s
-    y_min = 0.0
+    travel = 0.034 * s
+    cap_size = 0.014 * s
+    track_h = 0.0155 * s
+    label_size = 0.0102 * s
+    header_size = 0.0120 * s
+    label_pad = 0.009 * s
+    diamond_r = cap_size * 0.52
+    col_gap = 0.016 * s
+    row_step = 0.020 * s
+    header_gap = 0.018 * s
+    x_start = m["total_w"] + 0.034 * s
+    y_top = m["total_h"] - 0.012 * s
 
-    # First pass: flow headers and items column-major within [y_min, y_top].
+    total_items = sum(len(v) for v in grouped.values())
+    n_cats = len(grouped)
+    target_cols = 2 if total_items <= 24 else (3 if total_items <= 56 else 4)
+    est_total_h = total_items * row_step + n_cats * (header_gap * 1.45)
+    col_h_budget = max(y_top, math.ceil((est_total_h / target_cols) / row_step) * row_step + header_gap)
+    y_min = y_top - col_h_budget
+
+    # First pass: flow headers and items column-major within [y_min, y_top], strictly capped at target_cols.
     raw_entries = []  # ("header", col, y, text) | ("item", col, y, item_dict, disp)
     col_idx = 0
     y_cursor = y_top
@@ -2034,14 +2121,14 @@ def _plan_mode2_overflow_bank(slots: Sequence[ControlSlot], used_keys: set, m: d
             continue
         header_text = _ROW_HEADERS.get(row_name, row_name.upper())
         # Advance to next column if header + first row would overflow height budget.
-        if col_used and (y_cursor - header_gap - row_step * 0.5) < y_min:
+        if col_used and col_idx + 1 < target_cols and (y_cursor - header_gap - row_step * 0.5) < y_min:
             _next_col()
         raw_entries.append(("header", col_idx, y_cursor, header_text))
         col_max_chars[col_idx] = max(col_max_chars.get(col_idx, 5), len(header_text))
         y_cursor -= header_gap
         col_used = True
         for slot in row_slots:
-            if (y_cursor - row_step * 0.5) < y_min and col_used:
+            if col_used and col_idx + 1 < target_cols and (y_cursor - row_step * 0.5) < y_min:
                 _next_col()
                 cont_text = f"{header_text} (cont.)"
                 raw_entries.append(("header", col_idx, y_cursor, cont_text))
@@ -2060,20 +2147,21 @@ def _plan_mode2_overflow_bank(slots: Sequence[ControlSlot], used_keys: set, m: d
                 "y": y_cursor,
                 "slot": slot,
                 "palette": _palette_for(slot.row, slot.side),
+                "icon_type": _m2_classify_overflow_icon(slot),
             }
             raw_entries.append(("item", col_idx, y_cursor, item, disp))
             col_max_chars[col_idx] = max(col_max_chars.get(col_idx, 5), len(disp))
             lowest_y = min(lowest_y, y_cursor)
             y_cursor -= row_step
-        y_cursor -= header_gap * 0.45
+        y_cursor -= header_gap * 0.40
 
     num_cols = col_idx + 1
     col_widths = []
     col_est_label_ws = []
     for c in range(num_cols):
-        est_w = 0.68 * label_size * max(5, col_max_chars.get(c, 5))
+        est_w = 0.60 * label_size * max(5, min(14, col_max_chars.get(c, 5)))
         col_est_label_ws.append(est_w)
-        col_widths.append(travel + label_pad + est_w + diamond_r + col_gap)
+        col_widths.append(travel + cap_size + label_pad + est_w + col_gap)
 
     x_offsets = []
     acc_x = x_start
@@ -2086,20 +2174,30 @@ def _plan_mode2_overflow_bank(slots: Sequence[ControlSlot], used_keys: set, m: d
     for entry in raw_entries:
         if entry[0] == "header":
             _, c, y, text = entry
-            labels.append(TextLabelSpec(text, x_offsets[c], y, header_size, align_x="LEFT"))
+            labels.append(TextLabelSpec(text, x_offsets[c] - cap_size * 0.5, y, header_size, align_x="LEFT"))
         else:
             _, c, y, item, disp = entry
             item["x"] = x_offsets[c]
             items.append(item)
-            labels.append(TextLabelSpec(disp, x_offsets[c] + travel + label_pad, y - label_size * 0.35, label_size, align_x="LEFT"))
+            labels.append(
+                TextLabelSpec(
+                    disp,
+                    x_offsets[c] + travel + cap_size * 0.5 + label_pad,
+                    y - label_size * 0.35,
+                    label_size,
+                    align_x="LEFT",
+                )
+            )
 
     max_x = x_offsets[-1] + col_widths[-1] - col_gap
-    min_z = min(0.0, lowest_y - row_step * 0.5)
+    min_z = min(0.0, lowest_y - row_step * 0.65)
     max_z = m["total_h"]
     return {
         "items": items,
         "labels": labels,
         "travel": travel,
+        "cap_size": cap_size,
+        "track_h": track_h,
         "rows": idx,
         "num_cols": num_cols,
         "col_widths": col_widths,
@@ -2862,11 +2960,20 @@ def _build_mode2_embedded(
                     owned_bones.append(sname)
                     item["actual_bone"] = sname
 
+            overflow_track_wgt = widget_factory.create_m2_overflow_track_box_widget(
+                f"WGT_MorphRig_M2_{char_name}_Overflow_Track",
+                overflow_travel,
+                overflow["track_h"],
+                overflow["cap_size"],
+                widget_coll,
+            )
+            widgets["overflow_track_box"] = overflow_track_wgt
+            cap_cache = {}
             _set_object_mode(context, embed_arm, "POSE")
             pose_bones = embed_arm.pose.bones
             for item in overflow_items:
                 fpb = pose_bones[item["actual_frame"]]
-                fpb.custom_shape = widgets["overflow_track"]
+                fpb.custom_shape = overflow_track_wgt
                 compat.set_custom_shape_wire_width(fpb, 2.0)
                 fpb.use_custom_shape_bone_size = False
                 fpb.lock_location = (True, True, True)
@@ -2875,10 +2982,22 @@ def _build_mode2_embedded(
                 fpb.bone.hide_select = True
                 _assign_visible_collection(embed_arm.data, fpb, M2_BOARD_COLLECTION, "DEFAULT", owned_collections)
 
+                itype = item.get("icon_type", "default")
+                cap_wgt = cap_cache.get(itype)
+                if cap_wgt is None:
+                    cap_wgt = widget_factory.create_m2_overflow_icon_cap_widget(
+                        f"WGT_MorphRig_M2_{char_name}_Cap_{itype}",
+                        overflow["cap_size"],
+                        itype,
+                        widget_coll,
+                    )
+                    cap_cache[itype] = cap_wgt
+                    widgets[f"overflow_cap_{itype}"] = cap_wgt
+
                 spb = pose_bones[item["actual_bone"]]
                 _configure_constrained_pose_bone(
                     spb,
-                    widgets["overflow_diamond"],
+                    cap_wgt,
                     (False, True, True),
                     (0.0, 0.0, 0.0),
                     (overflow_travel, 0.0, 0.0),
@@ -3279,10 +3398,19 @@ def _build_mode2_standalone(
                     seb.use_deform = False
                     item["actual_bone"] = sname
 
+            overflow_track_wgt = widget_factory.create_m2_overflow_track_box_widget(
+                f"WGT_MorphRig_M2_{char_name}_Overflow_Track",
+                overflow_travel,
+                overflow["track_h"],
+                overflow["cap_size"],
+                widget_coll,
+            )
+            widgets["overflow_track_box"] = overflow_track_wgt
+            cap_cache = {}
             _set_object_mode(context, board, "POSE")
             for item in overflow_items:
                 fpb = board.pose.bones[item["actual_frame"]]
-                fpb.custom_shape = widgets["overflow_track"]
+                fpb.custom_shape = overflow_track_wgt
                 compat.set_custom_shape_wire_width(fpb, 2.0)
                 fpb.use_custom_shape_bone_size = False
                 fpb.lock_location = (True, True, True)
@@ -3291,10 +3419,22 @@ def _build_mode2_standalone(
                 fpb.bone.hide_select = True
                 compat.assign_bone_to_collection(board.data, fpb, M2_BOARD_COLLECTION, "DEFAULT")
 
+                itype = item.get("icon_type", "default")
+                cap_wgt = cap_cache.get(itype)
+                if cap_wgt is None:
+                    cap_wgt = widget_factory.create_m2_overflow_icon_cap_widget(
+                        f"WGT_MorphRig_M2_{char_name}_Cap_{itype}",
+                        overflow["cap_size"],
+                        itype,
+                        widget_coll,
+                    )
+                    cap_cache[itype] = cap_wgt
+                    widgets[f"overflow_cap_{itype}"] = cap_wgt
+
                 spb = board.pose.bones[item["actual_bone"]]
                 _configure_constrained_pose_bone(
                     spb,
-                    widgets["overflow_diamond"],
+                    cap_wgt,
                     (False, True, True),
                     (0.0, 0.0, 0.0),
                     (overflow_travel, 0.0, 0.0),
