@@ -653,6 +653,7 @@ def create_m2_merged_board_frame_widget(
     m: dict,
     overflow: dict,
     collection,
+    active_joy_keys: Optional[set[str]] = None,
 ) -> bpy.types.Object:
     verts = [
         (min_x, min_y, 0.0),
@@ -680,38 +681,44 @@ def create_m2_merged_board_frame_widget(
             (b + 4, b + 5), (b + 6, b + 7),
         ])
 
-    _add_quad_grid(*m["brow_pos"], m["small_box"])
-    _add_quad_grid(*m["eye_pos"], m["small_box"])
-    _add_quad_grid(*m["mouth_pos"], m["mouth_box"])
+    if active_joy_keys is None or "joy_eyebrows" in active_joy_keys:
+        _add_quad_grid(*m["brow_pos"], m["small_box"])
+    if active_joy_keys is None or "joy_eyes" in active_joy_keys:
+        _add_quad_grid(*m["eye_pos"], m["small_box"])
+    if active_joy_keys is None or "joy_mouth" in active_joy_keys:
+        _add_quad_grid(*m["mouth_pos"], m["mouth_box"])
 
     sx = float(m["slider_x"])
     st = float(m["slider_travel"])
-    for sy in m["slider_ys"]:
+    for idx, sy in enumerate(m["slider_ys"], start=1):
+        if active_joy_keys is not None and f"sld_mouth_{idx}" not in active_joy_keys:
+            continue
         b = len(verts)
         verts.extend([(sx, float(sy), 0.0), (sx + st, float(sy), 0.0)])
         edges.append((b, b + 1))
 
-    ccx, ccy = m["corner_pos"]
-    hw = float(m["corner_w"]) * 0.5
-    hh = float(m["corner_h"]) * 0.5
-    div = float(m["corner_w"]) * 0.25
-    b = len(verts)
-    verts.extend([
-        (ccx - hw, ccy - hh, 0.0),
-        (ccx + hw, ccy - hh, 0.0),
-        (ccx + hw, ccy + hh, 0.0),
-        (ccx - hw, ccy + hh, 0.0),
-        (ccx - hw, ccy, 0.0),
-        (ccx + hw, ccy, 0.0),
-        (ccx - div, ccy - hh, 0.0),
-        (ccx - div, ccy + hh, 0.0),
-        (ccx + div, ccy - hh, 0.0),
-        (ccx + div, ccy + hh, 0.0),
-    ])
-    edges.extend([
-        (b, b + 1), (b + 1, b + 2), (b + 2, b + 3), (b + 3, b),
-        (b + 4, b + 5), (b + 6, b + 7), (b + 8, b + 9),
-    ])
+    if active_joy_keys is None or "corner_r" in active_joy_keys or "corner_l" in active_joy_keys:
+        ccx, ccy = m["corner_pos"]
+        hw = float(m["corner_w"]) * 0.5
+        hh = float(m["corner_h"]) * 0.5
+        div = float(m["corner_w"]) * 0.25
+        b = len(verts)
+        verts.extend([
+            (ccx - hw, ccy - hh, 0.0),
+            (ccx + hw, ccy - hh, 0.0),
+            (ccx + hw, ccy + hh, 0.0),
+            (ccx - hw, ccy + hh, 0.0),
+            (ccx - hw, ccy, 0.0),
+            (ccx + hw, ccy, 0.0),
+            (ccx - div, ccy - hh, 0.0),
+            (ccx - div, ccy + hh, 0.0),
+            (ccx + div, ccy - hh, 0.0),
+            (ccx + div, ccy + hh, 0.0),
+        ])
+        edges.extend([
+            (b, b + 1), (b + 1, b + 2), (b + 2, b + 3), (b + 3, b),
+            (b + 4, b + 5), (b + 6, b + 7), (b + 8, b + 9),
+        ])
 
     ov_items = overflow.get("items") or ()
     if ov_items:

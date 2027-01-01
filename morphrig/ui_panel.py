@@ -335,10 +335,116 @@ class MORPHRIG_OT_toggle_mode2_sync(bpy.types.Operator):
             return {"CANCELLED"}
         new_state = not bool(settings.sync_mode2_controls)
         settings.sync_mode2_controls = new_state
-        if new_state and not bool(settings.sync_mode2_live):
-            settings.sync_mode2_live = True
+        if new_state:
+            if not bool(settings.sync_mode2_live):
+                settings.sync_mode2_live = True
+            from . import rig_builder
+
+            rig_builder.seed_mode2_action_snapshots(context.scene)
+            rig_builder.sync_mode2_controls(context.scene)
         status_text = "enabled" if new_state else "paused"
         self.report({"INFO"}, f"Mode 2 Sync Keyframes {status_text}.")
+        return {"FINISHED"}
+
+
+class MORPHRIG_OT_bake_mode2_keyframes(bpy.types.Operator):
+    bl_idname = "morphrig.bake_mode2_keyframes"
+    bl_label = "Bake Keyframes (On-Face <-> Board)"
+    bl_description = "Copy keyframes in batch between Mode 2 on-face controllers and board sliders/joysticks"
+    bl_options = {"REGISTER", "UNDO"}
+
+    direction: bpy.props.EnumProperty(
+        name="Direction",
+        items=(
+            ("OF_TO_BOARD", "On-Face -> Board", "Copy keyframes from on-face controls to the side board"),
+            ("BOARD_TO_OF", "Board -> On-Face", "Copy keyframes from the side board to on-face controls"),
+            ("AUTO", "Auto", "Detect which side has more keyed frames and bake to the other"),
+        ),
+        default="OF_TO_BOARD",
+    )
+    bake_mode: bpy.props.EnumProperty(
+        name="Mode",
+        items=(
+            ("SPARSE", "Sparse (Keys Only)", "Only write keyframes on frames that already have source keys"),
+            ("DENSE", "Dense (Every Frame)", "Sample and write a keyframe on every integer frame in range"),
+        ),
+        default="SPARSE",
+    )
+    frame_range: bpy.props.EnumProperty(
+        name="Range",
+        items=(
+            ("ACTION", "Action Range", "Bake between the first and last source keyframe"),
+            ("SCENE", "Scene Range", "Bake across Scene Frame Start..End"),
+        ),
+        default="ACTION",
+    )
+    disable_live_sync: bpy.props.BoolProperty(
+        name="Turn off Live Sync after bake",
+        description="Disable Live Pose Sync and Sync Keyframes after baking for lighter playback",
+        default=False,
+    )
+
+    def invoke(self, context: bpy.types.Context, event: bpy.types.Event):
+        return context.window_manager.invoke_props_dialog(self, width=300)
+
+    def execute(self, context: bpy.types.Context):
+        target_mesh = _resolve_target_mesh(context)
+        board = _find_board_in_scene(context, target_mesh)
+        if board is None or board.get("morphrig_board_mode") != "MODE_2":
+            self.report({"WARNING"}, "No Mode 2 facial board found for the active target.")
+            return {"CANCELLED"}
+        from . import rig_builder
+
+        result = rig_builder.bake_mode2_keyframes(
+            context.scene,
+            board,
+            direction=self.direction,
+            mode=self.bake_mode,
+            frame_range=self.frame_range,
+            disable_live_sync=self.disable_live_sync,
+        )
+        self.report(
+            {"INFO"},
+            f"Baked {result['keyframes']} keyframes across {result['frames']} frames ({result['direction']}).",
+        )
+        return {"FINISHED"}
+
+
+class MORPHRIG_OT_toggle_mode2_layer(bpy.types.Operator):
+    bl_idname = "morphrig.toggle_mode2_layer"
+    bl_label = "Toggle Facial Rig Layer"
+    bl_description = "Show or hide a specific MorphRig Mode 2 rig layer"
+    bl_options = {"REGISTER", "UNDO"}
+
+    layer_id: bpy.props.StringProperty(default="BOARD")
+
+    def execute(self, context: bpy.types.Context):
+        target_mesh = _resolve_target_mesh(context)
+        board = _find_board_in_scene(context, target_mesh)
+        if board is None or board.get("morphrig_board_mode") != "MODE_2":
+            return {"CANCELLED"}
+        from . import rig_builder
+
+        rig_builder.toggle_mode2_rig_layer(context.scene, board, self.layer_id)
+        return {"FINISHED"}
+
+
+class MORPHRIG_OT_solo_mode2_layer(bpy.types.Operator):
+    bl_idname = "morphrig.solo_mode2_layer"
+    bl_label = "Solo Facial Rig Layer"
+    bl_description = "Isolate this MorphRig layer (click again to show all MorphRig layers)"
+    bl_options = {"REGISTER", "UNDO"}
+
+    layer_id: bpy.props.StringProperty(default="BOARD")
+
+    def execute(self, context: bpy.types.Context):
+        target_mesh = _resolve_target_mesh(context)
+        board = _find_board_in_scene(context, target_mesh)
+        if board is None or board.get("morphrig_board_mode") != "MODE_2":
+            return {"CANCELLED"}
+        from . import rig_builder
+
+        rig_builder.solo_mode2_rig_layer(context.scene, board, self.layer_id)
         return {"FINISHED"}
 
 
@@ -823,6 +929,12 @@ class MORPHRIG_PT_main_panel(bpy.types.Panel):
                     icon=safe_icon("UV_SYNC_SELECT" if sync_on else "KEY_DEHLT"),
                     depress=sync_on,
                 )
+                bake_row = box3.row()
+                bake_row.operator(
+                    "morphrig.bake_mode2_keyframes",
+                    text="Bake Keyframes (On-Face <-> Board)",
+                    icon=safe_icon("KEYFRAME_HLT"),
+                )
 
             pose_row = box3.row(align=True)
             pose_row.operator(
@@ -855,6 +967,48 @@ class MORPHRIG_PT_main_panel(bpy.types.Panel):
                 icon=safe_icon("TRASH"),
             )
 
+            if active_board.get("morphrig_board_mode") == "MODE_2":
+                from . import rig_builder
+
+                layer_box = layout.box()
+                layer_box.row().label(
+                    text="Facial Rig Layers",
+                    icon=safe_icon("OUTLINER_COLLECTION"),
+                )
+
+                def _draw_layer_pair(parent_row, label: str, layer_id: str) -> None:
+                    pair = parent_row.row(align=True)
+                    is_vis = rig_builder.get_mode2_layer_state(active_board, layer_id)
+                    is_solo = rig_builder.is_mode2_layer_solo(active_board, layer_id)
+                    op_t = pair.operator(
+                        "morphrig.toggle_mode2_layer",
+                        text=label,
+                        depress=is_vis,
+                    )
+                    op_t.layer_id = layer_id
+                    op_s = pair.operator(
+                        "morphrig.solo_mode2_layer",
+                        text="",
+                        icon=safe_icon("SOLO_ON" if is_solo else "SOLO_OFF"),
+                        depress=is_solo,
+                    )
+                    op_s.layer_id = layer_id
+
+                _draw_layer_pair(layer_box.row(align=True), "Board (All)", "BOARD")
+                _draw_layer_pair(layer_box.row(align=True), "On-Face (All)", "ONFACE")
+
+                brow_row = layer_box.row(align=True)
+                _draw_layer_pair(brow_row, "Brow.L", "BROW_L")
+                _draw_layer_pair(brow_row, "Brow.R", "BROW_R")
+
+                eye_row = layer_box.row(align=True)
+                _draw_layer_pair(eye_row, "Eye.L", "EYE_L")
+                _draw_layer_pair(eye_row, "Eye.R", "EYE_R")
+
+                misc_row = layer_box.row(align=True)
+                _draw_layer_pair(misc_row, "Mouth", "MOUTH")
+                _draw_layer_pair(misc_row, "Extras", "EXTRAS")
+
 
 _OPERATOR_CLASSES = (
     MORPHRIG_OT_scan_shape_keys,
@@ -870,6 +1024,9 @@ _OPERATOR_CLASSES = (
     MORPHRIG_OT_toggle_legacy_mmr_emoji,
     MORPHRIG_OT_merge_into_mmr,
     MORPHRIG_OT_detach_from_mmr,
+    MORPHRIG_OT_bake_mode2_keyframes,
+    MORPHRIG_OT_toggle_mode2_layer,
+    MORPHRIG_OT_solo_mode2_layer,
 )
 
 

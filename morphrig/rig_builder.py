@@ -27,8 +27,36 @@ M2_CONTROLS_COLLECTION = "MorphRig: Mode2 Controls"
 M2_ONFACE_COLLECTION = "MorphRig: OnFace"
 M2_OF_BROWS_COLLECTION = "MorphRig: OnFace Brows"
 M2_OF_EYES_COLLECTION = "MorphRig: OnFace Eyes"
+M2_OF_BROW_L_COLLECTION = "MorphRig: OnFace Brow.L"
+M2_OF_BROW_R_COLLECTION = "MorphRig: OnFace Brow.R"
+M2_OF_EYE_L_COLLECTION = "MorphRig: OnFace Eye.L"
+M2_OF_EYE_R_COLLECTION = "MorphRig: OnFace Eye.R"
 M2_OF_MOUTH_COLLECTION = "MorphRig: OnFace Mouth"
 M2_OF_EXTRAS_COLLECTION = "MorphRig: OnFace Extras"
+MODE2_LAYER_GROUPS: dict[str, tuple[str, ...]] = {
+    "BOARD": (M2_BOARD_COLLECTION, M2_CONTROLS_COLLECTION),
+    "ONFACE": (
+        M2_OF_BROW_L_COLLECTION,
+        M2_OF_BROW_R_COLLECTION,
+        M2_OF_EYE_L_COLLECTION,
+        M2_OF_EYE_R_COLLECTION,
+        M2_OF_MOUTH_COLLECTION,
+        M2_OF_EXTRAS_COLLECTION,
+    ),
+    "BROW_L": (M2_OF_BROW_L_COLLECTION,),
+    "BROW_R": (M2_OF_BROW_R_COLLECTION,),
+    "EYE_L": (M2_OF_EYE_L_COLLECTION,),
+    "EYE_R": (M2_OF_EYE_R_COLLECTION,),
+    "MOUTH": (M2_OF_MOUTH_COLLECTION,),
+    "EXTRAS": (M2_OF_EXTRAS_COLLECTION,),
+}
+_MODE2_LEAF_LAYERS = ("BOARD", "BROW_L", "BROW_R", "EYE_L", "EYE_R", "MOUTH", "EXTRAS")
+_MODE2_LEGACY_FALLBACKS = {
+    M2_OF_BROW_L_COLLECTION: M2_OF_BROWS_COLLECTION,
+    M2_OF_BROW_R_COLLECTION: M2_OF_BROWS_COLLECTION,
+    M2_OF_EYE_L_COLLECTION: M2_OF_EYES_COLLECTION,
+    M2_OF_EYE_R_COLLECTION: M2_OF_EYES_COLLECTION,
+}
 ONFACE_BOARD_PREFIX = "MorphRig_OnFace_"
 BOARD_COLLECTION = "Board"
 TRACKS_COLLECTION = "Tracks"
@@ -1671,17 +1699,21 @@ def _plan_mode2_metrics(scale: float) -> dict:
     }
 
 
-def _mode2_label_specs(m: dict) -> list:
+def _mode2_label_specs(m: dict, active_joy_keys: Optional[set[str]] = None) -> list:
     sb_top = m["brow_pos"][1] + m["small_h"] + m["label_pad"]
     mb_top = m["mouth_pos"][1] + m["mouth_h"] + m["label_pad"]
     cb_top = m["corner_pos"][1] + m["corner_h"] * 0.5 + m["label_pad"]
     sz = m["label_size"]
-    return [
-        TextLabelSpec("Eyebrows", m["brow_pos"][0] - m["small_h"], sb_top, sz, align_x="LEFT"),
-        TextLabelSpec("Eyes", m["eye_pos"][0] - m["small_h"], sb_top, sz, align_x="LEFT"),
-        TextLabelSpec("Mouth", m["mouth_pos"][0] - m["mouth_h"], mb_top, sz, align_x="LEFT"),
-        TextLabelSpec("Mouth Corner", m["corner_pos"][0] - m["corner_w"] * 0.5, cb_top, sz, align_x="LEFT"),
-    ]
+    specs: list[TextLabelSpec] = []
+    if active_joy_keys is None or "joy_eyebrows" in active_joy_keys:
+        specs.append(TextLabelSpec("Eyebrows", m["brow_pos"][0] - m["small_h"], sb_top, sz, align_x="LEFT"))
+    if active_joy_keys is None or "joy_eyes" in active_joy_keys:
+        specs.append(TextLabelSpec("Eyes", m["eye_pos"][0] - m["small_h"], sb_top, sz, align_x="LEFT"))
+    if active_joy_keys is None or "joy_mouth" in active_joy_keys:
+        specs.append(TextLabelSpec("Mouth", m["mouth_pos"][0] - m["mouth_h"], mb_top, sz, align_x="LEFT"))
+    if active_joy_keys is None or "corner_r" in active_joy_keys or "corner_l" in active_joy_keys:
+        specs.append(TextLabelSpec("Mouth Corner", m["corner_pos"][0] - m["corner_w"] * 0.5, cb_top, sz, align_x="LEFT"))
+    return specs
 
 
 def _mode2_create_widgets(
@@ -1758,31 +1790,37 @@ def _detect_mode2_face_landmarks(
     fallback_y = float(head_world.y - 0.08) if head_world is not None else float(bounds_min.y)
     fallback_z = float(head_world.z + 0.08) if head_world is not None else float(bounds_max.z - 0.12)
 
-    basis_world = None
+    basis_local = None
+    kb_buf = None
+    diff_buf = None
     mw = np.array(target_mesh.matrix_world, dtype=np.float32)
     rot_m = mw[:3, :3]
     trans_v = mw[:3, 3]
+    scale_est = max(float(np.linalg.norm(rot_m, axis=0).mean()), 1e-6)
     if key_blocks and len(key_blocks) > 0 and n_verts > 0:
-        basis_local = np.empty(n_verts * 3, dtype=np.float32)
-        key_blocks[0].data.foreach_get("co", basis_local)
-        basis_local = basis_local.reshape(n_verts, 3)
-        basis_world = basis_local @ rot_m.T + trans_v
+        basis_flat = np.empty(n_verts * 3, dtype=np.float32)
+        key_blocks[0].data.foreach_get("co", basis_flat)
+        basis_local = basis_flat.reshape(n_verts, 3)
+        kb_buf = np.empty(n_verts * 3, dtype=np.float32)
+        diff_buf = np.empty((n_verts, 3), dtype=np.float32)
 
     def _active_pts(slot_list: Sequence[ControlSlot], thresh: float = 1e-4):
-        if basis_world is None or not key_blocks or not slot_list:
+        if basis_local is None or kb_buf is None or diff_buf is None or not key_blocks or not slot_list:
             return None
+        local_thresh = thresh / scale_est
         mask = np.zeros(n_verts, dtype=bool)
         for slot in slot_list:
             kb = key_blocks.get(slot.shape_key_name)
             if kb is None or kb == key_blocks[0]:
                 continue
-            arr = np.empty(n_verts * 3, dtype=np.float32)
-            kb.data.foreach_get("co", arr)
-            arr = arr.reshape(n_verts, 3) @ rot_m.T + trans_v
-            d = np.linalg.norm(arr - basis_world, axis=1)
-            mask |= d > thresh
-        pts = basis_world[mask]
-        return pts if len(pts) >= 2 else None
+            kb.data.foreach_get("co", kb_buf)
+            np.subtract(kb_buf.reshape(n_verts, 3), basis_local, out=diff_buf)
+            np.abs(diff_buf, out=diff_buf)
+            mask |= (diff_buf > local_thresh).any(axis=1)
+        active_local = basis_local[mask]
+        if len(active_local) < 2:
+            return None
+        return active_local @ rot_m.T + trans_v
 
     def _pick_landmark_slots(row: str, preferred_labels: Sequence[str], fallback_any: bool = True) -> list:
         for lbl in preferred_labels:
@@ -2192,19 +2230,21 @@ def _plan_mode2_overflow_bank(slots: Sequence[ControlSlot], used_keys: set, m: d
         "max_z": max_z,
     }
 
-# Lemme try what the AI recommended to me
-def _hide_unbound_onface_bones(armature, onface_names: dict, bindings_by_key: dict) -> None:
-    bound_of = {
+def _purge_unbound_mode2_bones(
+    context,
+    armature,
+    joy_names: dict,
+    onface_names: dict,
+    bindings_by_key: dict,
+    owned_bones: Optional[list[str]] = None,
+) -> set[str]:
+    bound_bones = {
         bname
         for sources in bindings_by_key.values()
         for (_arm, bname, *_rest) in sources
-        if bname.startswith("MorphRig_OF_")
     }
-    pose_bones = getattr(getattr(armature, "pose", None), "bones", None)
-    if pose_bones is None:
-        return
 
-    brow_masters = {}
+    brow_masters: dict[str, bool] = {}
     for s_low in ("r", "l"):
         master_name = onface_names.get(f"brow_master_{s_low}")
         if not master_name:
@@ -2214,16 +2254,38 @@ def _hide_unbound_onface_bones(armature, onface_names: dict, bindings_by_key: di
             cname = onface_names.get(f"{part}_{s_low}")
             if cname:
                 family.add(cname)
-        brow_masters[master_name] = bool(family & bound_of)
+        brow_masters[master_name] = bool(family & bound_bones)
 
-    for bname in onface_names.values():
-        pb = pose_bones.get(bname)
-        if pb is None:
-            continue
-        if bname in brow_masters:
-            pb.bone.hide = not brow_masters[bname]
-        else:
-            pb.bone.hide = bname not in bound_of
+    to_purge: set[str] = set()
+    for key, bname in list(onface_names.items()):
+        keep = brow_masters[bname] if bname in brow_masters else (bname in bound_bones)
+        if not keep:
+            to_purge.add(bname)
+            del onface_names[key]
+
+    for key, bname in list(joy_names.items()):
+        if bname not in bound_bones:
+            to_purge.add(bname)
+            del joy_names[key]
+
+    if to_purge:
+        with _edit_armature_context(context, armature) as edit_bones:
+            for bname in to_purge:
+                eb = edit_bones.get(bname)
+                if eb is not None:
+                    edit_bones.remove(eb)
+        if owned_bones is not None:
+            owned_bones[:] = [b for b in owned_bones if b not in to_purge]
+
+    return set(joy_names.keys())
+
+
+def _purge_unused_widgets(armature, widgets: dict) -> None:
+    used_shapes = {pb.custom_shape for pb in armature.pose.bones if pb.custom_shape is not None}
+    for key, wobj in list(widgets.items()):
+        if _is_alive(wobj) and wobj not in used_shapes:
+            _remove_object_with_mesh(wobj)
+            widgets.pop(key, None)
 
 #   Dynamic Limits | So the board doesn't go all the way from China to America
 def _apply_mode2_dynamic_onface_limits(armature, onface_names: dict, bindings_by_key: dict) -> None:
@@ -2279,7 +2341,13 @@ def _apply_mode2_dynamic_onface_limits(armature, onface_names: dict, bindings_by
         limit.max_z = 0.0
 
 
-def _create_m2_outer_board_frame(char_name: str, m: dict, overflow: dict, widget_coll):
+def _create_m2_outer_board_frame(
+    char_name: str,
+    m: dict,
+    overflow: dict,
+    widget_coll,
+    active_joy_keys: Optional[set[str]] = None,
+):
     pad = 0.022 * m["scale"]
     min_x = -pad
     max_x = max(m["total_w"], float(overflow.get("max_x", m["total_w"]))) + pad
@@ -2294,6 +2362,7 @@ def _create_m2_outer_board_frame(char_name: str, m: dict, overflow: dict, widget
         m,
         overflow,
         widget_coll,
+        active_joy_keys=active_joy_keys,
     )
 
 
@@ -2828,18 +2897,18 @@ def _build_mode2_embedded(
         # Configure complex on-face overlay controls (organized into 4 collections)
         ot = of_pos["travel"]
         of_specs = [
-            ("brow_master_r", widgets["of_brow_frame"], "THEME06", M2_OF_BROWS_COLLECTION),
-            ("brow_master_l", widgets["of_brow_frame"], "THEME06", M2_OF_BROWS_COLLECTION),
-            ("brow_in_r", widgets["of_arrow_box"], "THEME04", M2_OF_BROWS_COLLECTION),
-            ("brow_in_l", widgets["of_arrow_box"], "THEME04", M2_OF_BROWS_COLLECTION),
-            ("brow_mid_r", widgets["of_circle_cross"], "THEME04", M2_OF_BROWS_COLLECTION),
-            ("brow_mid_l", widgets["of_circle_cross"], "THEME04", M2_OF_BROWS_COLLECTION),
-            ("brow_out_r", widgets["of_arrow_box"], "THEME04", M2_OF_BROWS_COLLECTION),
-            ("brow_out_l", widgets["of_arrow_box"], "THEME04", M2_OF_BROWS_COLLECTION),
-            ("lid_upper_r", widgets["of_lid_upper"], "THEME01", M2_OF_EYES_COLLECTION),
-            ("lid_upper_l", widgets["of_lid_upper"], "THEME01", M2_OF_EYES_COLLECTION),
-            ("lid_lower_r", widgets["of_lid_lower"], "THEME01", M2_OF_EYES_COLLECTION),
-            ("lid_lower_l", widgets["of_lid_lower"], "THEME01", M2_OF_EYES_COLLECTION),
+            ("brow_master_r", widgets["of_brow_frame"], "THEME06", M2_OF_BROW_R_COLLECTION),
+            ("brow_master_l", widgets["of_brow_frame"], "THEME06", M2_OF_BROW_L_COLLECTION),
+            ("brow_in_r", widgets["of_arrow_box"], "THEME04", M2_OF_BROW_R_COLLECTION),
+            ("brow_in_l", widgets["of_arrow_box"], "THEME04", M2_OF_BROW_L_COLLECTION),
+            ("brow_mid_r", widgets["of_circle_cross"], "THEME04", M2_OF_BROW_R_COLLECTION),
+            ("brow_mid_l", widgets["of_circle_cross"], "THEME04", M2_OF_BROW_L_COLLECTION),
+            ("brow_out_r", widgets["of_arrow_box"], "THEME04", M2_OF_BROW_R_COLLECTION),
+            ("brow_out_l", widgets["of_arrow_box"], "THEME04", M2_OF_BROW_L_COLLECTION),
+            ("lid_upper_r", widgets["of_lid_upper"], "THEME01", M2_OF_EYE_R_COLLECTION),
+            ("lid_upper_l", widgets["of_lid_upper"], "THEME01", M2_OF_EYE_L_COLLECTION),
+            ("lid_lower_r", widgets["of_lid_lower"], "THEME01", M2_OF_EYE_R_COLLECTION),
+            ("lid_lower_l", widgets["of_lid_lower"], "THEME01", M2_OF_EYE_L_COLLECTION),
             ("center_1", widgets["of_center_furrow"], "THEME01", M2_OF_EXTRAS_COLLECTION),
             ("center_2", widgets["of_center_star"], "THEME01", M2_OF_EXTRAS_COLLECTION),
             ("center_3", widgets["of_center_blush"], "THEME01", M2_OF_EXTRAS_COLLECTION),
@@ -2946,8 +3015,15 @@ def _build_mode2_embedded(
         for sk_name, sources in bindings_by_key.items():
             compat.bind_multi_fader_driver(target_mesh, sk_name, sources)
 
+        active_joy_keys = _purge_unbound_mode2_bones(
+            context,
+            embed_arm,
+            joy_names,
+            onface_names,
+            bindings_by_key,
+            owned_bones=owned_bones,
+        )
         _apply_mode2_dynamic_onface_limits(embed_arm, onface_names, bindings_by_key)
-        _hide_unbound_onface_bones(embed_arm, onface_names, bindings_by_key)
 
         all_bindings = joy_bindings + of_bindings
         all_fader_map = {}
@@ -2955,7 +3031,13 @@ def _build_mode2_embedded(
         all_fader_map.update(of_fader_map)
 
         # Labels on joystick board root (joystick headers + overflow bank labels)
-        frame_widget = _create_m2_outer_board_frame(char_name, m, overflow, widget_coll)
+        frame_widget = _create_m2_outer_board_frame(
+            char_name,
+            m,
+            overflow,
+            widget_coll,
+            active_joy_keys=active_joy_keys,
+        )
         widgets["outer_board_frame"] = frame_widget
         joy_root_pb = embed_arm.pose.bones[joy_root_name]
         joy_root_pb.custom_shape = frame_widget
@@ -2963,8 +3045,9 @@ def _build_mode2_embedded(
         joy_root_pb.use_custom_shape_bone_size = False
         joy_root_pb.bone.hide_select = False
         compat.set_pose_bone_color(joy_root_pb, compat.ROW_COLOR_PALETTES["Board"])
+        _purge_unused_widgets(embed_arm, widgets)
 
-        label_specs = _mode2_label_specs(m) + overflow["labels"]
+        label_specs = _mode2_label_specs(m, active_joy_keys=active_joy_keys) + overflow["labels"]
         label_obj = widget_factory.build_merged_board_labels_object(
             context,
             f"{char_name}_M2",
@@ -3194,18 +3277,18 @@ def _build_mode2_standalone(
         compat.assign_bone_to_collection(board.data, of_root_pb, M2_ONFACE_COLLECTION, "DEFAULT")
         ot = of_pos["travel"]
         of_specs = [
-            ("brow_master_r", widgets["of_brow_frame"], "THEME06", M2_OF_BROWS_COLLECTION),
-            ("brow_master_l", widgets["of_brow_frame"], "THEME06", M2_OF_BROWS_COLLECTION),
-            ("brow_in_r", widgets["of_arrow_box"], "THEME04", M2_OF_BROWS_COLLECTION),
-            ("brow_in_l", widgets["of_arrow_box"], "THEME04", M2_OF_BROWS_COLLECTION),
-            ("brow_mid_r", widgets["of_circle_cross"], "THEME04", M2_OF_BROWS_COLLECTION),
-            ("brow_mid_l", widgets["of_circle_cross"], "THEME04", M2_OF_BROWS_COLLECTION),
-            ("brow_out_r", widgets["of_arrow_box"], "THEME04", M2_OF_BROWS_COLLECTION),
-            ("brow_out_l", widgets["of_arrow_box"], "THEME04", M2_OF_BROWS_COLLECTION),
-            ("lid_upper_r", widgets["of_lid_upper"], "THEME01", M2_OF_EYES_COLLECTION),
-            ("lid_upper_l", widgets["of_lid_upper"], "THEME01", M2_OF_EYES_COLLECTION),
-            ("lid_lower_r", widgets["of_lid_lower"], "THEME01", M2_OF_EYES_COLLECTION),
-            ("lid_lower_l", widgets["of_lid_lower"], "THEME01", M2_OF_EYES_COLLECTION),
+            ("brow_master_r", widgets["of_brow_frame"], "THEME06", M2_OF_BROW_R_COLLECTION),
+            ("brow_master_l", widgets["of_brow_frame"], "THEME06", M2_OF_BROW_L_COLLECTION),
+            ("brow_in_r", widgets["of_arrow_box"], "THEME04", M2_OF_BROW_R_COLLECTION),
+            ("brow_in_l", widgets["of_arrow_box"], "THEME04", M2_OF_BROW_L_COLLECTION),
+            ("brow_mid_r", widgets["of_circle_cross"], "THEME04", M2_OF_BROW_R_COLLECTION),
+            ("brow_mid_l", widgets["of_circle_cross"], "THEME04", M2_OF_BROW_L_COLLECTION),
+            ("brow_out_r", widgets["of_arrow_box"], "THEME04", M2_OF_BROW_R_COLLECTION),
+            ("brow_out_l", widgets["of_arrow_box"], "THEME04", M2_OF_BROW_L_COLLECTION),
+            ("lid_upper_r", widgets["of_lid_upper"], "THEME01", M2_OF_EYE_R_COLLECTION),
+            ("lid_upper_l", widgets["of_lid_upper"], "THEME01", M2_OF_EYE_L_COLLECTION),
+            ("lid_lower_r", widgets["of_lid_lower"], "THEME01", M2_OF_EYE_R_COLLECTION),
+            ("lid_lower_l", widgets["of_lid_lower"], "THEME01", M2_OF_EYE_L_COLLECTION),
             ("center_1", widgets["of_center_furrow"], "THEME01", M2_OF_EXTRAS_COLLECTION),
             ("center_2", widgets["of_center_star"], "THEME01", M2_OF_EXTRAS_COLLECTION),
             ("center_3", widgets["of_center_blush"], "THEME01", M2_OF_EXTRAS_COLLECTION),
@@ -3330,11 +3413,24 @@ def _build_mode2_standalone(
         for sk_name, sources in bindings_by_key.items():
             compat.bind_multi_fader_driver(target_mesh, sk_name, sources)
 
+        active_joy_keys = _purge_unbound_mode2_bones(
+            context,
+            board,
+            joy_names,
+            onface_names,
+            bindings_by_key,
+            owned_bones=None,
+        )
         _apply_mode2_dynamic_onface_limits(board, onface_names, bindings_by_key)
-        _hide_unbound_onface_bones(board, onface_names, bindings_by_key)
 
         # 3. Build outer board frame widget & merged labels for joystick board
-        frame_widget = _create_m2_outer_board_frame(char_name, m, overflow, widget_coll)
+        frame_widget = _create_m2_outer_board_frame(
+            char_name,
+            m,
+            overflow,
+            widget_coll,
+            active_joy_keys=active_joy_keys,
+        )
         widgets["outer_board_frame"] = frame_widget
         pb_root = board.pose.bones[root_name]
         pb_root.custom_shape = frame_widget
@@ -3342,11 +3438,12 @@ def _build_mode2_standalone(
         pb_root.use_custom_shape_bone_size = False
         pb_root.bone.hide_select = False
         compat.set_pose_bone_color(pb_root, compat.ROW_COLOR_PALETTES["Board"])
+        _purge_unused_widgets(board, widgets)
 
         label_obj = widget_factory.build_merged_board_labels_object(
             context,
             f"{char_name}_M2",
-            _mode2_label_specs(m) + overflow["labels"],
+            _mode2_label_specs(m, active_joy_keys=active_joy_keys) + overflow["labels"],
             board,
             board_root_bone_name=root_name,
             board_root_length=0.05 * m["scale"],
@@ -3739,6 +3836,8 @@ def detach_embedded_boards_from_mmr(context, target_mesh=None) -> list:
 
 _m2_sync_cache: dict = {}
 _m2_bindings_cache: dict[tuple[str, str], list] = {}
+_m2_key_frame_cache: dict[tuple[str, float], set[tuple[str, int]]] = {}
+_m2_action_key_snapshot: dict[str, dict[tuple[str, int], set[float]]] = {}
 _syncing_mode2 = False
 _AXIS_TO_INDEX = {"LOC_X": 0, "LOC_Y": 1, "LOC_Z": 2}
 
@@ -3869,6 +3968,8 @@ def clear_mode2_sync_cache(board_name: Optional[str] = None) -> None:
     if board_name is None:
         _m2_sync_cache.clear()
         _m2_bindings_cache.clear()
+        _m2_key_frame_cache.clear()
+        _m2_action_key_snapshot.clear()
         return
     stale = [key for key in _m2_sync_cache if key[0] == board_name]
     for key in stale:
@@ -3876,38 +3977,382 @@ def clear_mode2_sync_cache(board_name: Optional[str] = None) -> None:
     stale_b = [key for key in _m2_bindings_cache if key[0] == board_name]
     for key in stale_b:
         del _m2_bindings_cache[key]
+    stale_k = [key for key in _m2_key_frame_cache if key[0] == board_name]
+    for key in stale_k:
+        del _m2_key_frame_cache[key]
+    _m2_action_key_snapshot.pop(board_name, None)
+
+
+def _snapshot_mode2_keyed_frames(
+    board_armature,
+    target_channels,
+) -> dict[tuple[str, int], set[float]]:
+    anim_data = getattr(board_armature, "animation_data", None)
+    action = getattr(anim_data, "action", None) if anim_data is not None else None
+    if action is None or not target_channels:
+        return {}
+    snap: dict[tuple[str, int], set[float]] = {}
+    seen: set[tuple[str, int]] = set()
+    for bname, _axis, axis_idx in target_channels:
+        ch = (bname, int(axis_idx))
+        if ch in seen:
+            continue
+        seen.add(ch)
+        fc = _find_location_fcurve(action, bname, ch[1])
+        if fc is not None and len(fc.keyframe_points) > 0:
+            snap[ch] = {round(float(kp.co[0]), 3) for kp in fc.keyframe_points}
+    return snap
+
+
+def _delete_peer_keyframe_clean(
+    board,
+    peer_pb,
+    peer_bname: str,
+    peer_idx: int,
+    frame: float,
+) -> bool:
+    deleted = False
+    try:
+        peer_pb.keyframe_delete(data_path="location", index=peer_idx, frame=frame)
+        deleted = True
+    except RuntimeError:
+        pass
+
+    for ax in (0, 1, 2):
+        if ax != peer_idx and peer_pb.lock_location[ax]:
+            try:
+                peer_pb.keyframe_delete(data_path="location", index=ax, frame=frame)
+            except RuntimeError:
+                pass
+
+    has_unlocked_loc_key = any(
+        (not peer_pb.lock_location[ax])
+        and _bone_has_location_keyframe(board, peer_bname, ax, frame)
+        for ax in (0, 1, 2)
+    )
+    if not has_unlocked_loc_key:
+        for dp in ("rotation_euler", "rotation_quaternion", "scale"):
+            try:
+                peer_pb.keyframe_delete(data_path=dp, frame=frame)
+            except RuntimeError:
+                pass
+    return deleted
+
+
+def _sync_board_action_snapshot_diff(
+    board,
+    multi_channels,
+    multi_groups,
+    is_action_dirty: bool,
+    frame_cur: float,
+) -> int:
+    b_name = board.name
+    snap_now = _snapshot_mode2_keyed_frames(board, multi_channels)
+    snap_prev = _m2_action_key_snapshot.get(b_name)
+    if snap_prev is None:
+        if not is_action_dirty:
+            _m2_action_key_snapshot[b_name] = snap_now
+            return 0
+        snap_prev = {}
+
+    added_by_frame: dict[float, set[tuple[str, int]]] = {}
+    removed_by_frame: dict[float, set[tuple[str, int]]] = {}
+    for ch in set(snap_now.keys()) | set(snap_prev.keys()):
+        cur_f = snap_now.get(ch, set())
+        prev_f = snap_prev.get(ch, set())
+        for f in cur_f - prev_f:
+            added_by_frame.setdefault(f, set()).add(ch)
+        for f in prev_f - cur_f:
+            removed_by_frame.setdefault(f, set()).add(ch)
+
+    if not added_by_frame and not removed_by_frame:
+        _m2_action_key_snapshot[b_name] = snap_now
+        return 0
+
+    pose_bones = board.pose.bones
+    updated = 0
+
+    # Deletions first so Dope Sheet moves (delete old + insert new) stay clean.
+    for f in sorted(removed_by_frame.keys()):
+        r_k = removed_by_frame[f]
+        n_k = added_by_frame.get(f, ())
+        for _sk_name, recs in multi_groups:
+            if not any((rec[0], rec[2]) in r_k for rec in recs):
+                continue
+            if any((rec[0], rec[2]) in n_k for rec in recs):
+                continue
+            for peer_bname, _peer_axis, peer_idx, _peer_travel, _peer_dir in recs:
+                if (peer_bname, peer_idx) in r_k:
+                    continue
+                peer_pb = pose_bones.get(peer_bname)
+                if peer_pb is None:
+                    continue
+                if _delete_peer_keyframe_clean(board, peer_pb, peer_bname, peer_idx, f):
+                    ch_set = snap_now.get((peer_bname, peer_idx))
+                    if ch_set is not None:
+                        ch_set.discard(f)
+                        if not ch_set:
+                            snap_now.pop((peer_bname, peer_idx), None)
+                    updated += 1
+
+    for f in sorted(added_by_frame.keys()):
+        n_k = added_by_frame[f]
+        for _sk_name, recs in multi_groups:
+            n_candidates = [rec for rec in recs if (rec[0], rec[2]) in n_k]
+            if not n_candidates:
+                continue
+            best_rec = None
+            best_abs = -1.0
+            best_val = 0.0
+            for rec in n_candidates:
+                val = _get_fcurve_value_at_frame(board, rec[0], rec[2], f)
+                if val is None:
+                    continue
+                if abs(val) > best_abs:
+                    best_abs = abs(val)
+                    best_rec = rec
+                    best_val = val
+            if best_rec is None:
+                continue
+            src_bname, _src_axis, src_idx, src_travel, src_dir = best_rec
+            if (best_val * src_dir) < -1e-5:
+                continue
+            norm = max(0.0, min(1.0, (best_val * src_dir) / max(src_travel, 1e-6)))
+            for peer_bname, _peer_axis, peer_idx, peer_travel, peer_dir in recs:
+                if (peer_bname, peer_idx) == (src_bname, src_idx) or (peer_bname, peer_idx) in n_k:
+                    continue
+                peer_pb = pose_bones.get(peer_bname)
+                if peer_pb is None or peer_pb.lock_location[peer_idx]:
+                    continue
+                target_val = norm * peer_travel * peer_dir
+                old_val = float(peer_pb.location[peer_idx])
+                peer_pb.location[peer_idx] = target_val
+                try:
+                    peer_pb.keyframe_insert(
+                        data_path="location",
+                        index=peer_idx,
+                        frame=f,
+                        group=peer_bname,
+                    )
+                    snap_now.setdefault((peer_bname, peer_idx), set()).add(f)
+                    updated += 1
+                finally:
+                    if abs(f - frame_cur) > 1e-3:
+                        peer_pb.location[peer_idx] = old_val
+
+    _m2_action_key_snapshot[b_name] = snap_now
+    return updated
+
+
+def seed_mode2_action_snapshots(scene) -> int:
+    if scene is None:
+        return 0
+    seeded = 0
+    for board in _get_cached_mode2_boards(scene):
+        compiled = _get_compiled_m2_sync_table(board)
+        if compiled is None:
+            continue
+        _m2_action_key_snapshot[board.name] = _snapshot_mode2_keyed_frames(board, compiled[1])
+        seeded += 1
+    return seeded
+
+
+def _find_keyframe_index_bisect(keyframe_points, frame_f: float, tol: float = 1e-3) -> int:
+    lo = 0
+    hi = len(keyframe_points) - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        x = float(keyframe_points[mid].co[0])
+        if abs(x - frame_f) < tol:
+            return mid
+        if x < frame_f:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1
+
+
+def _find_location_fcurve(action, bone_name: str, axis_idx: int):
+    path_dbl = f'pose.bones["{bone_name}"].location'
+    path_sgl = f"pose.bones['{bone_name}'].location"
+    idx = int(axis_idx)
+    legacy_fcurves = getattr(action, "fcurves", None)
+    if legacy_fcurves is not None and hasattr(legacy_fcurves, "find"):
+        fc = legacy_fcurves.find(path_dbl, index=idx)
+        if fc is None:
+            fc = legacy_fcurves.find(path_sgl, index=idx)
+        return fc
+    paths = (path_dbl, path_sgl)
+    for fc in compat.iter_action_fcurves(action):
+        if fc.data_path in paths and int(getattr(fc, "array_index", -1)) == idx:
+            return fc
+    return None
+
+
+def _collect_keyed_channels_at_frame(
+    board_armature,
+    frame: float,
+    target_channels=None,
+) -> set[tuple[str, int]]:
+    anim_data = getattr(board_armature, "animation_data", None)
+    if anim_data is None or anim_data.action is None:
+        return set()
+    action = anim_data.action
+    frame_f = float(frame)
+    keyed: set[tuple[str, int]] = set()
+
+    if target_channels is not None:
+        legacy_fcurves = getattr(action, "fcurves", None)
+        if legacy_fcurves is not None and hasattr(legacy_fcurves, "find"):
+            seen_ch: set[tuple[str, int]] = set()
+            for bname, _axis, axis_idx in target_channels:
+                ch = (bname, int(axis_idx))
+                if ch in seen_ch:
+                    continue
+                seen_ch.add(ch)
+                fc = legacy_fcurves.find(f'pose.bones["{bname}"].location', index=ch[1])
+                if fc is None:
+                    fc = legacy_fcurves.find(f"pose.bones['{bname}'].location", index=ch[1])
+                if fc is not None and _find_keyframe_index_bisect(fc.keyframe_points, frame_f) >= 0:
+                    keyed.add(ch)
+            return keyed
+
+        target_bones = {bname for bname, _axis, _axis_idx in target_channels}
+        for fc in compat.iter_action_fcurves(action):
+            data_path = getattr(fc, "data_path", "")
+            if not (data_path.startswith("pose.bones[") and data_path.endswith("].location")):
+                continue
+            bone_name = data_path[12:-11].strip("\"'")
+            if bone_name not in target_bones:
+                continue
+            if _find_keyframe_index_bisect(fc.keyframe_points, frame_f) >= 0:
+                keyed.add((bone_name, int(getattr(fc, "array_index", -1))))
+        return keyed
+
+    for fc in compat.iter_action_fcurves(action):
+        data_path = getattr(fc, "data_path", "")
+        if not (data_path.startswith("pose.bones[") and data_path.endswith("].location")):
+            continue
+        if _find_keyframe_index_bisect(fc.keyframe_points, frame_f) >= 0:
+            bone_name = data_path[12:-11].strip("\"'")
+            keyed.add((bone_name, int(getattr(fc, "array_index", -1))))
+    return keyed
 
 
 def _bone_has_location_keyframe(board_armature, bone_name: str, axis_idx: int, frame: float) -> bool:
     anim_data = getattr(board_armature, "animation_data", None)
     if anim_data is None or anim_data.action is None:
         return False
-    action = anim_data.action
-    frame_f = float(frame)
-    path_dbl = f'pose.bones["{bone_name}"].location'
-
-    # C hash lookup. So it ran ULTRA FAST
-    legacy_fcurves = getattr(action, "fcurves", None)
-    if legacy_fcurves is not None and hasattr(legacy_fcurves, "find"):
-        fc = legacy_fcurves.find(path_dbl, index=int(axis_idx))
-        if fc is None:
-            fc = legacy_fcurves.find(f"pose.bones['{bone_name}'].location", index=int(axis_idx))
-        if fc is not None:
-            for kp in fc.keyframe_points:
-                if abs(float(kp.co[0]) - frame_f) < 1e-3:
-                    return True
-            return False
-
-    paths = (path_dbl, f"pose.bones['{bone_name}'].location")
-    for fc in compat.iter_action_fcurves(action):
-        if fc.data_path in paths and int(getattr(fc, "array_index", -1)) == int(axis_idx):
-            for kp in fc.keyframe_points:
-                if abs(float(kp.co[0]) - frame_f) < 1e-3:
-                    return True
-    return False
+    fc = _find_location_fcurve(anim_data.action, bone_name, axis_idx)
+    if fc is None:
+        return False
+    return _find_keyframe_index_bisect(fc.keyframe_points, float(frame)) >= 0
 
 
-def sync_mode2_controls(scene, target_boards=None) -> int:
+def _get_fcurve_value_at_frame(
+    board_armature,
+    bone_name: str,
+    axis_idx: int,
+    frame: float,
+) -> Optional[float]:
+    anim_data = getattr(board_armature, "animation_data", None)
+    if anim_data is None or anim_data.action is None:
+        return None
+    fc = _find_location_fcurve(anim_data.action, bone_name, axis_idx)
+    if fc is None:
+        return None
+    idx = _find_keyframe_index_bisect(fc.keyframe_points, float(frame))
+    if idx < 0:
+        return None
+    return float(fc.keyframe_points[idx].co[1])
+
+
+def _sync_captured_past_frame(
+    board,
+    multi_groups,
+    frame: float,
+    target_channels=None,
+) -> int:
+    b_name = board.name
+    pose_bones = board.pose.bones
+    kf_key = (b_name, frame)
+    k_now = _collect_keyed_channels_at_frame(board, frame, target_channels=target_channels)
+    prev_k = _m2_key_frame_cache.get(kf_key)
+    if prev_k is not None:
+        n_k = k_now - prev_k
+        r_k = prev_k - k_now
+    else:
+        n_k = set(k_now)
+        r_k = set()
+    if not n_k and not r_k:
+        _m2_key_frame_cache[kf_key] = set(k_now)
+        return 0
+
+    updated = 0
+    for _sk_name, recs in multi_groups:
+        n_candidates = [rec for rec in recs if (rec[0], rec[2]) in n_k]
+        if n_candidates:
+            best_rec = None
+            best_abs = -1.0
+            best_val = 0.0
+            for rec in n_candidates:
+                val = _get_fcurve_value_at_frame(board, rec[0], rec[2], frame)
+                if val is None:
+                    continue
+                if abs(val) > best_abs:
+                    best_abs = abs(val)
+                    best_rec = rec
+                    best_val = val
+            if best_rec is None:
+                continue
+            src_bname, _src_axis, src_idx, src_travel, src_dir = best_rec
+            if (best_val * src_dir) < -1e-5:
+                continue
+            norm = max(0.0, min(1.0, (best_val * src_dir) / max(src_travel, 1e-6)))
+            for peer_bname, _peer_axis, peer_idx, peer_travel, peer_dir in recs:
+                if (peer_bname, peer_idx) == (src_bname, src_idx) or (peer_bname, peer_idx) in n_k:
+                    continue
+                peer_pb = pose_bones.get(peer_bname)
+                if peer_pb is None or peer_pb.lock_location[peer_idx]:
+                    continue
+                target_val = norm * peer_travel * peer_dir
+                old_val = float(peer_pb.location[peer_idx])
+                peer_pb.location[peer_idx] = target_val
+                try:
+                    peer_pb.keyframe_insert(
+                        data_path="location",
+                        index=peer_idx,
+                        frame=frame,
+                        group=peer_bname,
+                    )
+                    k_now.add((peer_bname, peer_idx))
+                    updated += 1
+                finally:
+                    peer_pb.location[peer_idx] = old_val
+        elif r_k:
+            r_candidates = [rec for rec in recs if (rec[0], rec[2]) in r_k]
+            if not r_candidates:
+                continue
+            for peer_bname, _peer_axis, peer_idx, _peer_travel, _peer_dir in recs:
+                if (peer_bname, peer_idx) in r_k:
+                    continue
+                peer_pb = pose_bones.get(peer_bname)
+                if peer_pb is None:
+                    continue
+                if _delete_peer_keyframe_clean(board, peer_pb, peer_bname, peer_idx, frame):
+                    k_now.discard((peer_bname, peer_idx))
+                    updated += 1
+
+    _m2_key_frame_cache[kf_key] = set(k_now)
+    return updated
+
+
+def sync_mode2_controls(
+    scene,
+    target_boards=None,
+    action_dirty_boards=None,
+    action_dirty_frames=None,
+) -> int:
     """Bi-directionally sync Mode 2 on-face and external board pose-bone values.
 
     Uses cached board lookup + pre-compiled per-board binding tables so idle
@@ -3936,6 +4381,12 @@ def sync_mode2_controls(scene, target_boards=None) -> int:
         frame_cur = float(getattr(scene, "frame_current", 1))
         tool_settings = getattr(scene, "tool_settings", None)
         auto_key = bool(getattr(tool_settings, "use_keyframe_insert_auto", False)) if tool_settings is not None else False
+        dirty_action_set = set(action_dirty_boards) if action_dirty_boards else set()
+        action_frames_map: dict[str, set[float]] = {
+            k: set(v) for k, v in (action_dirty_frames or {}).items()
+        }
+        for bname in dirty_action_set:
+            action_frames_map.setdefault(bname, set()).add(frame_cur)
         updated = 0
 
         if len(mode2_boards) == 1:
@@ -3947,8 +4398,17 @@ def sync_mode2_controls(scene, target_boards=None) -> int:
             if not multi_groups:
                 return 0
 
-            pose_bones = board.pose.bones
             b_name = board.name
+            if sync_keyframes and (b_name in dirty_action_set or b_name not in _m2_action_key_snapshot):
+                updated += _sync_board_action_snapshot_diff(
+                    board,
+                    multi_channels,
+                    multi_groups,
+                    is_action_dirty=(b_name in dirty_action_set),
+                    frame_cur=frame_cur,
+                )
+
+            pose_bones = board.pose.bones
             channel_vals = {}
             channel_pbs = {}
             changed = {}
@@ -3969,7 +4429,7 @@ def sync_mode2_controls(scene, target_boards=None) -> int:
                     _m2_sync_cache[ch_key] = cur_val
 
             if not changed:
-                return 0
+                return updated
 
             for _sk_name, recs in multi_groups:
                 best_rec = None
@@ -3994,6 +4454,8 @@ def sync_mode2_controls(scene, target_boards=None) -> int:
                 should_key_peers = sync_keyframes and (
                     auto_key or _bone_has_location_keyframe(board, src_bname, src_idx, frame_cur)
                 )
+                if not live_pose and not should_key_peers:
+                    continue
 
                 for peer_bname, peer_axis, peer_idx, peer_travel, peer_dir in recs:
                     peer_key = (b_name, peer_bname, peer_axis)
@@ -4017,6 +4479,9 @@ def sync_mode2_controls(scene, target_boards=None) -> int:
                                 frame=frame_cur,
                                 group=peer_bname,
                             )
+                            snap_cur = _m2_action_key_snapshot.get(b_name)
+                            if snap_cur is not None:
+                                snap_cur.setdefault((peer_bname, peer_idx), set()).add(round(frame_cur, 3))
                     elif should_key_peers and not peer_pb.lock_location[peer_idx]:
                         peer_pb.keyframe_insert(
                             data_path="location",
@@ -4024,6 +4489,9 @@ def sync_mode2_controls(scene, target_boards=None) -> int:
                             frame=frame_cur,
                             group=peer_bname,
                         )
+                        snap_cur = _m2_action_key_snapshot.get(b_name)
+                        if snap_cur is not None:
+                            snap_cur.setdefault((peer_bname, peer_idx), set()).add(round(frame_cur, 3))
 
             for ch_key, cur_val in channel_vals.items():
                 _m2_sync_cache[ch_key] = cur_val
@@ -4039,8 +4507,16 @@ def sync_mode2_controls(scene, target_boards=None) -> int:
             compiled = _get_compiled_m2_sync_table(board)
             if compiled is None:
                 continue
-            pose_bones = board.pose.bones
             b_name = board.name
+            if sync_keyframes and (b_name in dirty_action_set or b_name not in _m2_action_key_snapshot):
+                updated += _sync_board_action_snapshot_diff(
+                    board,
+                    compiled[1],
+                    compiled[2],
+                    is_action_dirty=(b_name in dirty_action_set),
+                    frame_cur=frame_cur,
+                )
+            pose_bones = board.pose.bones
             for mesh_name, sk_name, (bname, axis, axis_idx, travel, direction) in compiled[3]:
                 pb = pose_bones.get(bname)
                 if pb is None:
@@ -4066,16 +4542,54 @@ def sync_mode2_controls(scene, target_boards=None) -> int:
             else:
                 _m2_sync_cache[ch_key] = cur_val
 
-        if not changed:
+        keyed_by_board: dict[str, set[tuple[str, int]]] = {}
+        newly_by_board: dict[str, set[tuple[str, int]]] = {}
+        if sync_keyframes:
+            for board in mode2_boards:
+                b_name = board.name
+                b_compiled = _get_compiled_m2_sync_table(board)
+                b_channels = b_compiled[1] if b_compiled is not None else None
+                k_now = _collect_keyed_channels_at_frame(
+                    board,
+                    frame_cur,
+                    target_channels=b_channels,
+                )
+                kf_key = (b_name, frame_cur)
+                prev_k = _m2_key_frame_cache.get(kf_key)
+                if prev_k is not None:
+                    n_k = k_now - prev_k
+                elif b_name in dirty_action_set:
+                    n_k = set(k_now)
+                else:
+                    n_k = set()
+                keyed_by_board[b_name] = k_now
+                newly_by_board[b_name] = n_k
+
+        if not changed and not any(newly_by_board.values()):
+            if sync_keyframes:
+                for b_name, k_now in keyed_by_board.items():
+                    _m2_key_frame_cache[(b_name, frame_cur)] = set(k_now)
             return 0
 
         for _key_pair, entries in grouped_by_key.items():
             if len(entries) < 2:
                 continue
             changed_entries = [e for e in entries if e[0] in changed]
-            if not changed_entries:
+            if changed_entries:
+                src_key, src_idx, src_travel, src_dir = max(changed_entries, key=lambda e: changed[e[0]])
+            elif sync_keyframes:
+                key_candidates = [
+                    e for e in entries if (e[0][1], e[1]) in newly_by_board.get(e[0][0], set())
+                ]
+                if not key_candidates:
+                    continue
+                src_key, src_idx, src_travel, src_dir = max(
+                    key_candidates,
+                    key=lambda e: abs(channel_vals[e[0]]),
+                )
+            else:
                 continue
-            src_key, src_idx, src_travel, src_dir = max(changed_entries, key=lambda e: changed[e[0]])
+
             src_val = channel_vals[src_key]
             norm = max(0.0, min(1.0, (src_val * src_dir) / max(src_travel, 1e-6)))
             prev_src = _m2_sync_cache.get(src_key, 0.0)
@@ -4084,13 +4598,20 @@ def sync_mode2_controls(scene, target_boards=None) -> int:
 
             should_key_peers = sync_keyframes and (
                 auto_key
+                or ((src_key[1], src_idx) in newly_by_board.get(src_key[0], set()))
                 or _bone_has_location_keyframe(
                     channel_boards[src_key], src_key[1], src_idx, frame_cur
                 )
             )
+            if not live_pose and not should_key_peers:
+                continue
 
             for peer_key, peer_idx, peer_travel, peer_dir in entries:
-                if peer_key == src_key or peer_key in changed:
+                if (
+                    peer_key == src_key
+                    or peer_key in changed
+                    or (peer_key[1], peer_idx) in newly_by_board.get(peer_key[0], set())
+                ):
                     continue
                 peer_pb = channel_pbs[peer_key]
                 peer_cur = float(peer_pb.location[peer_idx])
@@ -4108,6 +4629,7 @@ def sync_mode2_controls(scene, target_boards=None) -> int:
                             frame=frame_cur,
                             group=peer_key[1],
                         )
+                        keyed_by_board.setdefault(peer_key[0], set()).add((peer_key[1], peer_idx))
                 elif should_key_peers and not peer_pb.lock_location[peer_idx]:
                     peer_pb.keyframe_insert(
                         data_path="location",
@@ -4115,9 +4637,18 @@ def sync_mode2_controls(scene, target_boards=None) -> int:
                         frame=frame_cur,
                         group=peer_key[1],
                     )
+                    keyed_by_board.setdefault(peer_key[0], set()).add((peer_key[1], peer_idx))
 
         for ch_key, cur_val in channel_vals.items():
             _m2_sync_cache[ch_key] = cur_val
+        if sync_keyframes:
+            f_r = round(frame_cur, 3)
+            for b_name, k_now in keyed_by_board.items():
+                _m2_key_frame_cache[(b_name, frame_cur)] = set(k_now)
+                snap_cur = _m2_action_key_snapshot.get(b_name)
+                if snap_cur is not None:
+                    for ch_k in k_now:
+                        snap_cur.setdefault(ch_k, set()).add(f_r)
         return updated
     finally:
         _syncing_mode2 = False
@@ -4541,4 +5072,287 @@ def remove_facial_board(context, board_armature) -> bool:
             bpy.data.collections.remove(widget_coll)
 
     widget_factory.cleanup_unused_label_materials()
+    return True
+
+
+def bake_mode2_keyframes(
+    scene,
+    board,
+    direction: str = "OF_TO_BOARD",
+    mode: str = "SPARSE",
+    frame_range: str = "ACTION",
+    disable_live_sync: bool = False,
+) -> dict:
+    if scene is None or board is None or board.get("morphrig_board_mode") != "MODE_2":
+        return {"frames": 0, "keyframes": 0, "direction": direction}
+    anim_data = getattr(board, "animation_data", None)
+    action = getattr(anim_data, "action", None) if anim_data is not None else None
+    if action is None:
+        return {"frames": 0, "keyframes": 0, "direction": direction}
+
+    compiled = _get_compiled_m2_sync_table(board)
+    if compiled is None:
+        return {"frames": 0, "keyframes": 0, "direction": direction}
+    _mesh_name, multi_channels, multi_groups, _all_entries = compiled
+    if not multi_groups:
+        return {"frames": 0, "keyframes": 0, "direction": direction}
+
+    fcurve_map: dict[tuple[str, int], object] = {}
+    for bname, _axis, axis_idx in multi_channels:
+        key = (bname, int(axis_idx))
+        if key not in fcurve_map:
+            fc = _find_location_fcurve(action, bname, axis_idx)
+            if fc is not None and len(fc.keyframe_points) > 0:
+                fcurve_map[key] = fc
+
+    resolved_dir = direction
+    if resolved_dir == "AUTO":
+        of_count = sum(
+            len(fc.keyframe_points)
+            for (bn, _idx), fc in fcurve_map.items()
+            if bn.startswith("MorphRig_OF_")
+        )
+        bd_count = sum(
+            len(fc.keyframe_points)
+            for (bn, _idx), fc in fcurve_map.items()
+            if not bn.startswith("MorphRig_OF_")
+        )
+        resolved_dir = "BOARD_TO_OF" if bd_count > of_count else "OF_TO_BOARD"
+
+    want_of_src = resolved_dir == "OF_TO_BOARD"
+    src_fcs = [
+        fc for (bn, _idx), fc in fcurve_map.items()
+        if bn.startswith("MorphRig_OF_") == want_of_src
+    ]
+    if not src_fcs:
+        return {"frames": 0, "keyframes": 0, "direction": resolved_dir}
+
+    if frame_range == "SCENE":
+        f_start = int(scene.frame_start)
+        f_end = int(scene.frame_end)
+    else:
+        all_min = min(int(round(float(fc.keyframe_points[0].co[0]))) for fc in src_fcs)
+        all_max = max(int(round(float(fc.keyframe_points[-1].co[0]))) for fc in src_fcs)
+        f_start, f_end = all_min, all_max
+    if f_end < f_start:
+        f_start, f_end = f_end, f_start
+
+    dense_frames = list(range(f_start, f_end + 1)) if mode == "DENSE" else None
+
+    # Accumulate winning target value per (peer_bname, peer_idx, frame) so opposite axes
+    # sharing a channel (e.g. +Y/-Y) don't overwrite an active key with 0.0.
+    writes: dict[tuple[str, int, float], float] = {}
+    frames_touched: set[float] = set()
+
+    for _sk_name, recs in multi_groups:
+        src_recs = [r for r in recs if r[0].startswith("MorphRig_OF_") == want_of_src]
+        dst_recs = [r for r in recs if r[0].startswith("MorphRig_OF_") != want_of_src]
+        if not src_recs or not dst_recs:
+            continue
+
+        for src_bname, _src_axis, src_idx, src_travel, src_dir in src_recs:
+            fc = fcurve_map.get((src_bname, int(src_idx)))
+            if fc is None:
+                continue
+            if dense_frames is not None:
+                eval_frames = [(float(f), float(fc.evaluate(f))) for f in dense_frames]
+            else:
+                eval_frames = [
+                    (float(kp.co[0]), float(kp.co[1]))
+                    for kp in fc.keyframe_points
+                    if f_start - 1e-3 <= float(kp.co[0]) <= f_end + 1e-3
+                ]
+
+            inv_travel = 1.0 / max(src_travel, 1e-6)
+            for f, src_val in eval_frames:
+                signed = src_val * src_dir
+                if signed < -1e-5:
+                    continue
+                norm = max(0.0, min(1.0, signed * inv_travel))
+                for peer_bname, _peer_axis, peer_idx, peer_travel, peer_dir in dst_recs:
+                    target_val = norm * peer_travel * peer_dir
+                    wkey = (peer_bname, int(peer_idx), f)
+                    prev = writes.get(wkey)
+                    if prev is None or abs(target_val) > abs(prev):
+                        writes[wkey] = target_val
+                        frames_touched.add(f)
+
+    pose_bones = board.pose.bones
+    saved_locs: dict[tuple[str, int], float] = {}
+    inserted = 0
+    for (peer_bname, peer_idx, f), target_val in sorted(writes.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2])):
+        peer_pb = pose_bones.get(peer_bname)
+        if peer_pb is None or peer_pb.lock_location[peer_idx]:
+            continue
+        loc_key = (peer_bname, peer_idx)
+        if loc_key not in saved_locs:
+            saved_locs[loc_key] = float(peer_pb.location[peer_idx])
+        peer_pb.location[peer_idx] = target_val
+        peer_pb.keyframe_insert(
+            data_path="location",
+            index=peer_idx,
+            frame=f,
+            group=peer_bname,
+        )
+        inserted += 1
+
+    for (peer_bname, peer_idx), orig_val in saved_locs.items():
+        peer_pb = pose_bones.get(peer_bname)
+        if peer_pb is not None:
+            peer_pb.location[peer_idx] = orig_val
+
+    if disable_live_sync:
+        settings = getattr(scene, "morphrig", None)
+        if settings is not None:
+            settings.sync_mode2_live = False
+            settings.sync_mode2_controls = False
+
+    clear_mode2_sync_cache(board.name)
+    seed_mode2_action_snapshots(scene)
+    return {
+        "frames": len(frames_touched),
+        "keyframes": inserted,
+        "direction": resolved_dir,
+    }
+
+
+def _set_mode2_board_labels_hidden(scene, board, hidden: bool) -> None:
+    raw_labels = board.get("morphrig_labels_objects", "")
+    if not raw_labels or scene is None:
+        return
+    try:
+        names = json.loads(raw_labels)
+    except (TypeError, ValueError):
+        return
+    for name in names:
+        obj = scene.objects.get(name) if hasattr(scene, "objects") else bpy.data.objects.get(name)
+        if obj is None:
+            continue
+        obj.hide_viewport = bool(hidden)
+        if hasattr(obj, "hide_set"):
+            try:
+                obj.hide_set(bool(hidden))
+            except RuntimeError:
+                pass
+
+
+def _ensure_mode2_lr_collections(board) -> None:
+    if board is None or board.type != "ARMATURE":
+        return
+    arm_data = board.data
+    colls = getattr(arm_data, "collections", None)
+    if colls is None:
+        return
+
+    splits = (
+        (M2_OF_BROWS_COLLECTION, M2_OF_BROW_L_COLLECTION, M2_OF_BROW_R_COLLECTION),
+        (M2_OF_EYES_COLLECTION, M2_OF_EYE_L_COLLECTION, M2_OF_EYE_R_COLLECTION),
+    )
+    owned_raw = board.get("morphrig_owned_collections", "")
+    try:
+        owned = json.loads(owned_raw) if owned_raw else []
+        if not isinstance(owned, list):
+            owned = []
+    except (TypeError, ValueError):
+        owned = []
+    owned_changed = False
+
+    for legacy_name, l_name, r_name in splits:
+        legacy_coll = colls.get(legacy_name)
+        if legacy_coll is None:
+            continue
+        for bone in list(legacy_coll.bones):
+            upper = bone.name.upper()
+            target_name = l_name if upper.endswith("_L") else r_name if upper.endswith("_R") else None
+            if target_name is None:
+                continue
+            target_coll = colls.get(target_name)
+            if target_coll is None:
+                target_coll = colls.new(target_name)
+                target_coll.is_visible = bool(legacy_coll.is_visible)
+            target_coll.assign(bone)
+            legacy_coll.unassign(bone)
+            if target_name not in owned:
+                owned.append(target_name)
+                owned_changed = True
+        if len(legacy_coll.bones) == 0:
+            colls.remove(legacy_coll)
+            if legacy_name in owned:
+                owned.remove(legacy_name)
+                owned_changed = True
+
+    if owned_changed and "morphrig_owned_collections" in board:
+        board["morphrig_owned_collections"] = json.dumps(owned, ensure_ascii=False)
+
+
+def _get_layer_collection_objs(board, layer_id: str) -> list:
+    arm_data = getattr(board, "data", None)
+    colls = getattr(arm_data, "collections", None) if arm_data is not None else None
+    if colls is None:
+        return []
+    found = []
+    seen = set()
+    for cname in MODE2_LAYER_GROUPS.get(layer_id, ()):
+        coll = colls.get(cname)
+        if coll is None:
+            fb = _MODE2_LEGACY_FALLBACKS.get(cname)
+            coll = colls.get(fb) if fb else None
+        if coll is not None and coll.name not in seen:
+            seen.add(coll.name)
+            found.append(coll)
+    return found
+
+
+def get_mode2_layer_state(board, layer_id: str) -> bool:
+    colls = _get_layer_collection_objs(board, layer_id)
+    if not colls:
+        return False
+    return any(bool(getattr(c, "is_visible", True)) for c in colls)
+
+
+def is_mode2_layer_solo(board, layer_id: str) -> bool:
+    target_colls = {c.name for c in _get_layer_collection_objs(board, layer_id)}
+    if not target_colls:
+        return False
+    if not get_mode2_layer_state(board, layer_id):
+        return False
+    for lid in _MODE2_LEAF_LAYERS:
+        for coll in _get_layer_collection_objs(board, lid):
+            if coll.name in target_colls:
+                continue
+            if bool(getattr(coll, "is_visible", True)):
+                return False
+    return True
+
+
+def toggle_mode2_rig_layer(scene, board, layer_id: str) -> bool:
+    _ensure_mode2_lr_collections(board)
+    colls = _get_layer_collection_objs(board, layer_id)
+    if not colls:
+        return False
+    new_visible = not any(bool(getattr(c, "is_visible", True)) for c in colls)
+    for coll in colls:
+        coll.is_visible = new_visible
+    if layer_id == "BOARD":
+        _set_mode2_board_labels_hidden(scene, board, not new_visible)
+    return new_visible
+
+
+def solo_mode2_rig_layer(scene, board, layer_id: str) -> bool:
+    _ensure_mode2_lr_collections(board)
+    target_colls = {c.name for c in _get_layer_collection_objs(board, layer_id)}
+    if not target_colls:
+        return False
+
+    if is_mode2_layer_solo(board, layer_id):
+        for lid in _MODE2_LEAF_LAYERS:
+            for coll in _get_layer_collection_objs(board, lid):
+                coll.is_visible = True
+        _set_mode2_board_labels_hidden(scene, board, False)
+        return False
+
+    for lid in _MODE2_LEAF_LAYERS:
+        for coll in _get_layer_collection_objs(board, lid):
+            coll.is_visible = coll.name in target_colls
+    _set_mode2_board_labels_hidden(scene, board, layer_id != "BOARD")
     return True

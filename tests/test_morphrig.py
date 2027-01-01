@@ -1398,7 +1398,7 @@ def test_board_mode_2_onface_and_joystick():
     assert "MorphRig_OF_Brow_Out_R" in rig_arm.data.bones
     assert "MorphRig_OF_Lid_Upper_L" in rig_arm.data.bones
     assert "MorphRig_OF_Lid_Lower_L" in rig_arm.data.bones
-    assert "MorphRig_OF_Center_1" in rig_arm.data.bones
+    assert "MorphRig_OF_Center_1" not in rig_arm.data.bones
     assert "MorphRig_OF_Mouth_Center" in rig_arm.data.bones
     assert "MorphRig_OF_Mouth_Corner_L" in rig_arm.data.bones
     assert "MorphRig_OF_Jaw" in rig_arm.data.bones
@@ -1406,11 +1406,13 @@ def test_board_mode_2_onface_and_joystick():
     rig_builder.remove_facial_board(bpy.context, rig_arm)
 
     # --- 2. Embedded Mode 2 (WITH cheek keys) ---
-    face_mesh.shape_key_add(name="cheek_R")
-    face_mesh.shape_key_add(name="cheek_L")
-    for name in ("眉上", "眉下", "怒り", "困る", "びっくり", "まばたき", "笑い", "じと目", "あ", "い", "う", "え", "お", "口角上げ右", "口角上げ左", "口角下げ右", "口角下げ左"):
+    for _sk_name in ("cheek_R", "cheek_L"):
+        _sk = face_mesh.shape_key_add(name=_sk_name)
+        _sk.data[2].co.z += 0.01
+    for name in ("眉上", "眉下", "怒り", "困る", "びっくり", "真面目", "星目", "照れ", "まばたき", "笑い", "じと目", "あ", "い", "う", "え", "お", "口角上げ右", "口角上げ左", "口角下げ右", "口角下げ左"):
         if face_mesh.data.shape_keys.key_blocks.get(name) is None:
-            face_mesh.shape_key_add(name=name)
+            _sk = face_mesh.shape_key_add(name=name)
+            _sk.data[2].co.z += 0.01
 
     board = rig_builder.build_facial_board(
         bpy.context,
@@ -1617,6 +1619,147 @@ def test_board_mode_2_onface_and_joystick():
         bpy.context.scene.morphrig.sync_mode2_live = True
         bpy.context.scene.morphrig.sync_mode2_controls = False
 
+    # Regression: manual 'I' keyframe AFTER live drag debounce must still propagate to peer.
+    of_mouth_pb = rig_arm.pose.bones.get("MorphRig_OF_Mouth_Center")
+    joy_mouth_pb = rig_arm.pose.bones.get("MorphRig_Joy_Mouth")
+    if of_mouth_pb is not None and joy_mouth_pb is not None:
+        saved_frame = int(bpy.context.scene.frame_current)
+        saved_of_loc = of_mouth_pb.location.copy()
+        saved_joy_loc = joy_mouth_pb.location.copy()
+        a_pb = rig_arm.pose.bones.get(a_binding["bone"]) if a_binding is not None else None
+        saved_a_loc = a_pb.location.copy() if a_pb is not None else None
+        rig_builder.clear_board_keyframes(rig_arm)
+        rig_builder.clear_mode2_sync_cache(rig_arm.name)
+        bpy.context.scene.morphrig.sync_mode2_live = True
+        bpy.context.scene.morphrig.sync_mode2_controls = True
+        bpy.context.scene.tool_settings.use_keyframe_insert_auto = False
+        bpy.context.scene.frame_current = 12
+        of_mouth_pb.location.y = 0.0
+        joy_mouth_pb.location.y = 0.0
+        rig_builder.sync_mode2_controls(bpy.context.scene)
+
+        # Simulate drag followed by 50 ms live sync BEFORE pressing 'I'
+        of_mouth_b = next(
+            (b for b in bindings if b["bone"] == "MorphRig_OF_Mouth_Center" and b["axis"] == "LOC_Y" and b["direction"] > 0),
+            None,
+        )
+        if of_mouth_b is not None:
+            of_mouth_pb.location.y = 0.5 * of_mouth_b["travel"] * of_mouth_b["direction"]
+            rig_builder.sync_mode2_controls(bpy.context.scene)
+            assert abs(float(joy_mouth_pb.location.y)) > 1e-4, "Live pose sync must move Joy_Mouth"
+            assert not rig_builder._bone_has_location_keyframe(rig_arm, "MorphRig_Joy_Mouth", 1, 12.0)
+
+            # Press 'I' without changing location -> real depsgraph Action-dirty detection must fire
+            dg_seen_dirty = set()
+            dg_seen_action = set()
+
+            def _dg_probe(scene, dg=None):
+                if dg is not None:
+                    db, ab = morphrig._collect_dirty_m2_boards(scene, dg, {rig_arm.name}, True)
+                    dg_seen_dirty.update(db)
+                    dg_seen_action.update(ab)
+
+            bpy.app.handlers.depsgraph_update_post.append(_dg_probe)
+            try:
+                of_mouth_pb.keyframe_insert(data_path="location", frame=12.0)
+                bpy.context.view_layer.update()
+            finally:
+                if _dg_probe in bpy.app.handlers.depsgraph_update_post:
+                    bpy.app.handlers.depsgraph_update_post.remove(_dg_probe)
+            assert rig_arm.name in dg_seen_dirty, (
+                f"Real depsgraph must mark {rig_arm.name} dirty on keyframe_insert"
+            )
+            assert rig_arm.name in dg_seen_action, (
+                f"Real depsgraph must mark {rig_arm.name} action-dirty on keyframe_insert"
+            )
+            rig_builder.sync_mode2_controls(bpy.context.scene, action_dirty_boards=dg_seen_action)
+            assert rig_builder._bone_has_location_keyframe(rig_arm, "MorphRig_Joy_Mouth", 1, 12.0), (
+                "Manual 'I' keyframe after drag debounce must propagate to MorphRig_Joy_Mouth at frame 12"
+            )
+
+            # Press 'I' on a rest-pose (0.0) frame at frame 1
+            bpy.context.scene.frame_current = 1
+            of_mouth_pb.location.y = 0.0
+            rig_builder.sync_mode2_controls(bpy.context.scene)
+            of_mouth_pb.keyframe_insert(data_path="location", frame=1.0)
+            rig_builder.sync_mode2_controls(bpy.context.scene, action_dirty_boards={rig_arm.name})
+            assert rig_builder._bone_has_location_keyframe(rig_arm, "MorphRig_Joy_Mouth", 1, 1.0), (
+                "Manual rest-pose 'I' keyframe must propagate to MorphRig_Joy_Mouth at frame 1"
+            )
+
+            # Rapid frame switch: insert at frame 8, jump playhead to frame 15 BEFORE sync runs
+            bpy.context.scene.frame_current = 8
+            of_mouth_pb.location.y = 0.6 * of_mouth_b["travel"] * of_mouth_b["direction"]
+            of_mouth_pb.keyframe_insert(data_path="location", frame=8.0)
+            bpy.context.scene.frame_current = 15
+            rig_builder.sync_mode2_controls(
+                bpy.context.scene,
+                action_dirty_boards={rig_arm.name},
+                action_dirty_frames={rig_arm.name: {8.0}},
+            )
+            assert rig_builder._bone_has_location_keyframe(rig_arm, "MorphRig_Joy_Mouth", 1, 8.0), (
+                "Captured frame 8 keyframe must propagate even after playhead jumped to frame 15"
+            )
+
+            # Delete keyframe at frame 8 -> peer keyframe at frame 8 must also be deleted
+            bpy.context.scene.frame_current = 8
+            of_mouth_pb.keyframe_delete(data_path="location", index=1, frame=8.0)
+            rig_builder.sync_mode2_controls(
+                bpy.context.scene,
+                action_dirty_boards={rig_arm.name},
+                action_dirty_frames={rig_arm.name: {8.0}},
+            )
+            assert not rig_builder._bone_has_location_keyframe(rig_arm, "MorphRig_Joy_Mouth", 1, 8.0), (
+                "Deleting keyframe on source bone at frame 8 must delete peer keyframe at frame 8"
+            )
+
+            # Off-playhead delete on fresh frame 20 (playhead at frame 1) including leftover locked/rot/scale keys
+            bpy.context.scene.frame_current = 20
+            of_mouth_pb.location.y = 0.7 * of_mouth_b["travel"] * of_mouth_b["direction"]
+            of_mouth_pb.keyframe_insert(data_path="location", index=1, frame=20.0)
+            rig_builder.sync_mode2_controls(bpy.context.scene, action_dirty_boards={rig_arm.name})
+            assert rig_builder._bone_has_location_keyframe(rig_arm, "MorphRig_Joy_Mouth", 1, 20.0)
+            # Simulate user having pressed 'I' on Joy_Mouth Y (creating locked loc Z + rot + scale keys)
+            joy_mouth_pb.keyframe_insert(data_path="location", index=1, frame=20.0)
+            joy_mouth_pb.keyframe_insert(data_path="location", index=2, frame=20.0)
+            joy_mouth_pb.keyframe_insert(data_path="rotation_euler", frame=20.0)
+            joy_mouth_pb.keyframe_insert(data_path="scale", frame=20.0)
+            bpy.context.scene.frame_current = 1
+            of_mouth_pb.keyframe_delete(data_path="location", index=1, frame=20.0)
+            rig_builder.sync_mode2_controls(bpy.context.scene, action_dirty_boards={rig_arm.name})
+            assert not rig_builder._bone_has_location_keyframe(rig_arm, "MorphRig_Joy_Mouth", 1, 20.0), (
+                "Off-playhead Dope Sheet delete at frame 20 must delete peer keyframe at frame 20"
+            )
+            joy_leftover = [
+                fc.data_path
+                for fc in morphrig.compat.iter_action_fcurves(rig_arm.animation_data.action)
+                if '"MorphRig_Joy_Mouth"' in fc.data_path
+                and rig_builder._find_keyframe_index_bisect(fc.keyframe_points, 20.0) >= 0
+            ]
+            assert not joy_leftover, f"Leftover peer keys at frame 20: {joy_leftover}"
+            assert rig_builder._bone_has_location_keyframe(rig_arm, "MorphRig_Joy_Mouth", 1, 1.0), (
+                "Unrelated keyframe at frame 1 must stay intact"
+            )
+
+            # Seeded snapshot must catch VERY FIRST on-face -> board AND board -> on-face delete after cache clear
+            rig_builder.clear_mode2_sync_cache(rig_arm.name)
+            assert rig_builder.seed_mode2_action_snapshots(bpy.context.scene) >= 1
+            of_mouth_pb.keyframe_delete(data_path="location", index=1, frame=1.0)
+            rig_builder.sync_mode2_controls(bpy.context.scene, action_dirty_boards={rig_arm.name})
+            assert not rig_builder._bone_has_location_keyframe(rig_arm, "MorphRig_Joy_Mouth", 1, 1.0), (
+                "First on-face delete after snapshot seed must delete peer board keyframe"
+            )
+
+        rig_builder.clear_board_keyframes(rig_arm)
+        of_mouth_pb.location = saved_of_loc
+        joy_mouth_pb.location = saved_joy_loc
+        if a_pb is not None and saved_a_loc is not None:
+            a_pb.location = saved_a_loc
+        bpy.context.scene.frame_current = saved_frame
+        rig_builder.clear_mode2_sync_cache(rig_arm.name)
+        bpy.context.scene.morphrig.sync_mode2_live = True
+        bpy.context.scene.morphrig.sync_mode2_controls = False
+
     # Compound multi-shape-key Quick Presets (8 presets) + procedural icon widgets
     preset_bones = [f"MorphRig_OF_Preset_{i}" for i in range(1, 9)]
     for pb_name in preset_bones:
@@ -1722,6 +1865,86 @@ def test_board_mode_2_onface_and_joystick():
     bound_keys = {b["shape_key"] for b in bindings}
     assert bound_keys == expected_keys, f"Missing drivers for Mode 2 keys: {expected_keys - bound_keys}"
 
+    # Cache test for active shape key scan
+    sm_mod = morphrig.semantic_mapper
+    sm_mod.invalidate_active_shape_key_cache()
+    assert sm_mod._find_active_shape_key_names(face_mesh) is not None
+    assert len(sm_mod._ACTIVE_SHAPE_KEY_CACHE) >= 1
+    sm_mod.invalidate_active_shape_key_cache()
+    assert len(sm_mod._ACTIVE_SHAPE_KEY_CACHE) == 0
+
+    # Binary-search + Mode 2 filtered lookup, Bake Keyframes (Sparse/Dense), and Facial Rig Layers (L/R + Solo)
+    of_mouth_pb = rig_arm.pose.bones.get("MorphRig_OF_Mouth_Center")
+    joy_mouth_pb = rig_arm.pose.bones.get("MorphRig_Joy_Mouth")
+    if of_mouth_pb is not None and joy_mouth_pb is not None:
+        rig_builder.clear_board_keyframes(rig_arm)
+        of_o_b = next(
+            (b for b in bindings if b["bone"] == "MorphRig_OF_Mouth_Center" and b["axis"] == "LOC_Y" and b["direction"] > 0),
+            None,
+        )
+        if of_o_b is not None:
+            for fr, ratio in ((1, 0.0), (5, 0.5), (10, 1.0)):
+                of_mouth_pb.location.y = ratio * of_o_b["travel"] * of_o_b["direction"]
+                of_mouth_pb.keyframe_insert(data_path="location", index=1, frame=float(fr))
+            compiled_t = rig_builder._get_compiled_m2_sync_table(rig_arm)
+            keyed_f5 = rig_builder._collect_keyed_channels_at_frame(rig_arm, 5.0, target_channels=compiled_t[1])
+            assert ("MorphRig_OF_Mouth_Center", 1) in keyed_f5
+            assert rig_builder._get_fcurve_value_at_frame(rig_arm, "MorphRig_OF_Mouth_Center", 1, 10.0) is not None
+
+            # Sparse bake OF -> Board
+            res_sparse = rig_builder.bake_mode2_keyframes(
+                bpy.context.scene,
+                rig_arm,
+                direction="OF_TO_BOARD",
+                mode="SPARSE",
+                frame_range="ACTION",
+                disable_live_sync=False,
+            )
+            assert res_sparse["keyframes"] >= 3
+            assert rig_builder._bone_has_location_keyframe(rig_arm, "MorphRig_Joy_Mouth", 1, 5.0)
+            assert not rig_builder._bone_has_location_keyframe(rig_arm, "MorphRig_Joy_Mouth", 1, 3.0)
+
+            # Dense bake Board -> OF + disable_live_sync
+            bpy.context.scene.morphrig.sync_mode2_live = True
+            bpy.context.scene.morphrig.sync_mode2_controls = True
+            res_dense = rig_builder.bake_mode2_keyframes(
+                bpy.context.scene,
+                rig_arm,
+                direction="BOARD_TO_OF",
+                mode="DENSE",
+                frame_range="ACTION",
+                disable_live_sync=True,
+            )
+            assert res_dense["frames"] == 10
+            assert rig_builder._bone_has_location_keyframe(rig_arm, "MorphRig_OF_Mouth_Center", 1, 3.0)
+            assert bpy.context.scene.morphrig.sync_mode2_live is False
+            assert bpy.context.scene.morphrig.sync_mode2_controls is False
+            bpy.context.scene.morphrig.sync_mode2_live = True
+            rig_builder.clear_board_keyframes(rig_arm)
+
+    # Rig Layers: BOARD (with label visibility), ONFACE, Brow.L/R, Eye.L/R, Mouth, Extras + Solo
+    for lid in ("BOARD", "ONFACE", "BROW_L", "BROW_R", "EYE_L", "EYE_R", "MOUTH", "EXTRAS"):
+        assert rig_builder.get_mode2_layer_state(rig_arm, lid) is True, f"Layer {lid} should start visible"
+    rig_builder.toggle_mode2_rig_layer(bpy.context.scene, rig_arm, "BOARD")
+    assert rig_builder.get_mode2_layer_state(rig_arm, "BOARD") is False
+    for lname in json.loads(rig_arm.get("morphrig_labels_objects", "[]")):
+        lobj = bpy.context.scene.objects.get(lname)
+        if lobj is not None:
+            assert lobj.hide_viewport is True, "Board label must hide with BOARD layer"
+    rig_builder.toggle_mode2_rig_layer(bpy.context.scene, rig_arm, "BOARD")
+    assert rig_builder.get_mode2_layer_state(rig_arm, "BOARD") is True
+
+    rig_builder.solo_mode2_rig_layer(bpy.context.scene, rig_arm, "BROW_L")
+    assert rig_builder.is_mode2_layer_solo(rig_arm, "BROW_L") is True
+    assert rig_builder.get_mode2_layer_state(rig_arm, "BROW_L") is True
+    assert rig_builder.get_mode2_layer_state(rig_arm, "BROW_R") is False
+    assert rig_builder.get_mode2_layer_state(rig_arm, "EYE_L") is False
+    assert rig_builder.get_mode2_layer_state(rig_arm, "BOARD") is False
+    # Clicking solo again restores all MorphRig layers
+    rig_builder.solo_mode2_rig_layer(bpy.context.scene, rig_arm, "BROW_L")
+    assert rig_builder.get_mode2_layer_state(rig_arm, "BROW_R") is True
+    assert rig_builder.get_mode2_layer_state(rig_arm, "BOARD") is True
+
     # Specific labels & zero-duplicate auto-disambiguator check
     sm = morphrig.semantic_mapper
     assert sm.map_shape_key("眼角上").display_label == "Eye Corner Up"
@@ -1744,7 +1967,9 @@ def test_board_mode_2_onface_and_joystick():
     dup_obj = bpy.data.objects.new("DupLabelTest", dup_mesh_data)
     bpy.context.scene.collection.objects.link(dup_obj)
     for sk_name in ("Basis", "ワ2", "にやり2", "怒り目2"):
-        dup_obj.shape_key_add(name=sk_name, from_mix=False)
+        _sk = dup_obj.shape_key_add(name=sk_name, from_mix=False)
+        if sk_name != "Basis":
+            _sk.data[0].co.z += 0.01
     dup_slots = sm.scan_mesh_shape_keys(dup_obj, include_emotes=True, include_unmapped=True)
     dup_labels = [s.display_label for s in dup_slots]
     assert "Smile 2 2" not in dup_labels, f"Got ugly label in {dup_labels}"
@@ -1819,6 +2044,12 @@ def test_board_mode_2_onface_and_joystick():
     for vi in (8, 9):
         sk_a.data[vi].co.z -= 0.015
     sk_a.value = 0.0
+    # Zero-delta shape key must be filtered out automatically
+    tall_obj.shape_key_add(name="笑い", from_mix=False)
+
+    scanned_tall = [s.shape_key_name for s in sm.scan_mesh_shape_keys(tall_obj, include_emotes=True, include_unmapped=True)]
+    assert "笑い" not in scanned_tall, f"Zero-delta shape key should be filtered out: {scanned_tall}"
+    assert "まばたき" in scanned_tall and "あ" in scanned_tall
 
     tall_board = rig_builder.build_facial_board(
         bpy.context,
@@ -1829,11 +2060,40 @@ def test_board_mode_2_onface_and_joystick():
     )
     assert not tall_board.get("morphrig_companion_board", ""), "Standalone Mode 2 must be ONE unified armature"
     bpy.context.view_layer.update()
-    # 0 eyebrow shape keys -> all MorphRig_OF_Brow_* bones must be hidden, bound eye/mouth visible
-    for bname in ("MorphRig_OF_Brow_Master_R", "MorphRig_OF_Brow_Master_L", "MorphRig_OF_Brow_In_R", "MorphRig_OF_Brow_Mid_L", "MorphRig_OF_Brow_Out_R"):
-        assert tall_board.data.bones[bname].hide is True, f"Unbound brow bone {bname} should be hidden"
+    # 0 eyebrow shape keys -> all MorphRig_OF_Brow_* & MorphRig_Joy_Eyebrows bones must be purged
+    for bname in (
+        "MorphRig_OF_Brow_Master_R",
+        "MorphRig_OF_Brow_Master_L",
+        "MorphRig_OF_Brow_In_R",
+        "MorphRig_OF_Brow_Mid_L",
+        "MorphRig_OF_Brow_Out_R",
+        "MorphRig_Joy_Eyebrows",
+    ):
+        assert bname not in tall_board.data.bones, f"Unbound bone {bname} should be purged"
     assert tall_board.data.bones["MorphRig_OF_Lid_Upper_R"].hide is False
     assert tall_board.data.bones["MorphRig_OF_Mouth_Center"].hide is False
+    # Zero-delta shape key must have no driver on mesh
+    sk_anim = tall_obj.data.shape_keys.animation_data
+    driven_paths = {fc.data_path for fc in sk_anim.drivers} if sk_anim else set()
+    assert 'key_blocks["笑い"].value' not in driven_paths, "Zero-delta key must not be driven"
+    # Unused custom-shape widgets must be purged
+    assert not any(
+        obj.name.startswith("WGT_MorphRig_M2_TallBodyFaceTest_OFBrowFrame")
+        for obj in bpy.data.objects
+    ), "Unreferenced OFBrowFrame widget should be purged"
+    used_preset_widgets = {
+        pb.custom_shape.name
+        for pb in tall_board.pose.bones
+        if pb.custom_shape is not None and "OFPreset" in pb.custom_shape.name
+    }
+    all_preset_widgets = {
+        obj.name
+        for obj in bpy.data.objects
+        if obj.name.startswith("WGT_MorphRig_M2_TallBodyFaceTest_OFPreset")
+    }
+    assert all_preset_widgets == used_preset_widgets, (
+        f"Unreferenced OFPreset widgets remained: {all_preset_widgets - used_preset_widgets}"
+    )
     eye_r_world = tall_board.matrix_world @ tall_board.pose.bones["MorphRig_OF_Lid_Upper_R"].head
     eye_l_world = tall_board.matrix_world @ tall_board.pose.bones["MorphRig_OF_Lid_Upper_L"].head
     mouth_world = tall_board.matrix_world @ tall_board.pose.bones["MorphRig_OF_Mouth_Center"].head

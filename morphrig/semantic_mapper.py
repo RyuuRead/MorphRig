@@ -13,6 +13,7 @@ _ROW_INDEX = {name: idx for idx, name in enumerate(ROW_ORDER)}
 _SEPARATOR_PREFIXES = ("-" * 3, "=" * 3, "*" * 3, "_" * 3)
 _TRAILING_KANJI_SIDE_NUM_RE = re.compile(r"^(.+?)(右|左)(\d+)$")
 _INFIX_SIDE_RE = re.compile(r"^(.+?)(?:[_.\- ](right|left|r|l)[_.\- ])(.+)$")
+_trailing_num_re = re.compile(r"^(.*?)(?:\s+\d+)$")
 
 #   Yeah i need this
 @dataclass
@@ -325,10 +326,61 @@ def is_cheek_slot(slot: Optional[ControlSlot]) -> bool:
     return is_cheek_name(slot.shape_key_name)
 
 
+_ACTIVE_SHAPE_KEY_CACHE: dict[tuple[int, int, tuple[str, ...]], set[str]] = {}
+_ACTIVE_SHAPE_KEY_CACHE_MAX = 64
+
+
+def invalidate_active_shape_key_cache() -> None:
+    _ACTIVE_SHAPE_KEY_CACHE.clear()
+
+
+def _find_active_shape_key_names(
+    mesh_obj,
+    epsilon: float = 1e-5,
+) -> Optional[set[str]]:
+    mesh_data = getattr(mesh_obj, "data", None)
+    shape_keys = getattr(mesh_data, "shape_keys", None) if mesh_data is not None else None
+    key_blocks = getattr(shape_keys, "key_blocks", None) if shape_keys is not None else None
+    verts = getattr(mesh_data, "vertices", None) if mesh_data is not None else None
+    if not key_blocks or not verts or len(verts) == 0:
+        return None
+
+    n_verts = len(verts)
+    key_names = tuple(getattr(kb, "name", "") for kb in key_blocks)
+    cache_key = None
+    if hasattr(mesh_data, "as_pointer"):
+        cache_key = (int(mesh_data.as_pointer()), n_verts, key_names)
+        cached = _ACTIVE_SHAPE_KEY_CACHE.get(cache_key)
+        if cached is not None:
+            return set(cached)
+
+    import numpy as np
+
+    basis_buf = np.empty(n_verts * 3, dtype=np.float32)
+    key_blocks[0].data.foreach_get("co", basis_buf)
+    kb_buf = np.empty(n_verts * 3, dtype=np.float32)
+    diff_buf = np.empty(n_verts * 3, dtype=np.float32)
+
+    active_names: set[str] = set()
+    for kb, kb_name in zip(key_blocks[1:], key_names[1:]):
+        kb.data.foreach_get("co", kb_buf)
+        np.subtract(kb_buf, basis_buf, out=diff_buf)
+        np.abs(diff_buf, out=diff_buf)
+        if float(diff_buf.max()) > epsilon:
+            active_names.add(kb_name)
+
+    if cache_key is not None:
+        if len(_ACTIVE_SHAPE_KEY_CACHE) >= _ACTIVE_SHAPE_KEY_CACHE_MAX:
+            _ACTIVE_SHAPE_KEY_CACHE.clear()
+        _ACTIVE_SHAPE_KEY_CACHE[cache_key] = set(active_names)
+    return active_names
+
+
 def scan_mesh_shape_keys(
     mesh_obj,
     include_emotes: bool = True,
     include_unmapped: bool = False,
+    filter_zero_delta: bool = True,
 ) -> list[ControlSlot]:
     if mesh_obj is None:
         return []
@@ -338,10 +390,14 @@ def scan_mesh_shape_keys(
     if not key_blocks:
         return []
 
+    active_names = _find_active_shape_key_names(mesh_obj) if filter_zero_delta else None
+
     slots: list[ControlSlot] = []
     for index, key_block in enumerate(key_blocks):
         raw_name = getattr(key_block, "name", "")
         if is_ignored_shape_key(index, raw_name):
+            continue
+        if active_names is not None and raw_name not in active_names:
             continue
         slot = map_shape_key(raw_name, include_unmapped=include_unmapped)
         if slot is None:

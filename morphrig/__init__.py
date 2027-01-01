@@ -29,6 +29,8 @@ _last_scene_sig = None
 _pending_auto_merge = False
 _pending_m2_sync = False
 _pending_m2_sync_boards: set[str] = set()
+_pending_m2_action_boards: set[str] = set()
+_pending_m2_action_frames: dict[str, set[float]] = {}
 _m2_sync_deadline = 0.0
 _cached_m2_names: set[str] = set()
 _cached_m2_counts = None
@@ -291,9 +293,38 @@ def _invalidate_init_caches() -> None:
     _pending_auto_merge = False
     _pending_m2_sync = False
     _pending_m2_sync_boards.clear()
+    _pending_m2_action_boards.clear()
+    _pending_m2_action_frames.clear()
     _m2_sync_deadline = 0.0
     _cached_m2_names = set()
     _cached_m2_counts = None
+
+
+def _collect_dirty_m2_boards(
+    scene,
+    depsgraph,
+    m2_names: set[str],
+    key_on: bool,
+) -> tuple[set[str], set[str]]:
+    dirty_boards: set[str] = set()
+    dirty_action_names: set[str] = set()
+    action_dirty_boards: set[str] = set()
+    for upd in depsgraph.updates:
+        uid = getattr(upd, "id", None)
+        uname = getattr(uid, "name", "")
+        if uname in m2_names:
+            dirty_boards.add(uname)
+        elif key_on and isinstance(uid, bpy.types.Action) and uname:
+            dirty_action_names.add(uname)
+    if dirty_action_names:
+        for bname in m2_names:
+            bobj = scene.objects.get(bname)
+            b_anim = getattr(bobj, "animation_data", None) if bobj is not None else None
+            b_action = getattr(b_anim, "action", None) if b_anim is not None else None
+            if b_action is not None and b_action.name in dirty_action_names:
+                dirty_boards.add(bname)
+                action_dirty_boards.add(bname)
+    return dirty_boards, action_dirty_boards
 
 
 def _deferred_sync_mode2():
@@ -302,14 +333,23 @@ def _deferred_sync_mode2():
     if remaining > 0.005:
         return remaining
     boards_to_sync = set(_pending_m2_sync_boards)
+    action_boards = set(_pending_m2_action_boards)
+    action_frames = {k: set(v) for k, v in _pending_m2_action_frames.items()}
     _pending_m2_sync_boards.clear()
+    _pending_m2_action_boards.clear()
+    _pending_m2_action_frames.clear()
     _pending_m2_sync = False
     ctx = getattr(bpy, "context", None)
     scene = getattr(ctx, "scene", None) if ctx is not None else None
     if scene is not None and boards_to_sync:
         from . import rig_builder
 
-        rig_builder.sync_mode2_controls(scene, target_boards=boards_to_sync)
+        rig_builder.sync_mode2_controls(
+            scene,
+            target_boards=boards_to_sync,
+            action_dirty_boards=action_boards,
+            action_dirty_frames=action_frames,
+        )
     return None
 
 
@@ -330,14 +370,25 @@ def _deferred_auto_merge_into_mmr():
     return None
 
 
+def _deferred_seed_m2_snapshots():
+    ctx = getattr(bpy, "context", None)
+    scene = getattr(ctx, "scene", None) if ctx is not None else None
+    if scene is not None:
+        from . import rig_builder
+
+        rig_builder.seed_mode2_action_snapshots(scene)
+    return None
+
+
 @bpy.app.handlers.persistent
 def _on_load_post(_dummy=None):
     if hasattr(bpy.app, "timers") and bpy.app.timers.is_registered(_deferred_sync_mode2):
         bpy.app.timers.unregister(_deferred_sync_mode2)
     _invalidate_init_caches()
-    from . import mmr_bridge, ui_panel
+    from . import mmr_bridge, semantic_mapper, ui_panel
 
     mmr_bridge.invalidate_mmr_cache()
+    semantic_mapper.invalidate_active_shape_key_cache()
     ui_panel.invalidate_ui_board_cache()
     import sys
 
@@ -345,6 +396,9 @@ def _on_load_post(_dummy=None):
     if rb is not None:
         rb.invalidate_board_cache()
         rb.clear_mode2_sync_cache()
+    if not bpy.app.background and hasattr(bpy.app, "timers"):
+        if not bpy.app.timers.is_registered(_deferred_seed_m2_snapshots):
+            bpy.app.timers.register(_deferred_seed_m2_snapshots, first_interval=0.05)
 
 
 @bpy.app.handlers.persistent
@@ -370,19 +424,28 @@ def _on_depsgraph_update_post(scene, depsgraph=None):
 
                     rig_builder.sync_mode2_controls(scene)
                 else:
-                    dirty_boards = set()
-                    for upd in depsgraph.updates:
-                        uid = getattr(upd, "id", None)
-                        uname = getattr(uid, "name", "")
-                        if uname in m2_names:
-                            dirty_boards.add(uname)
+                    dirty_boards, action_dirty = _collect_dirty_m2_boards(
+                        scene,
+                        depsgraph,
+                        m2_names,
+                        key_on,
+                    )
+                    if action_dirty:
+                        cur_f = float(getattr(scene, "frame_current", 1))
+                        _pending_m2_action_boards.update(action_dirty)
+                        for bname in action_dirty:
+                            _pending_m2_action_frames.setdefault(bname, set()).add(cur_f)
                     if dirty_boards:
                         _pending_m2_sync_boards.update(dirty_boards)
-                        _m2_sync_deadline = time.monotonic() + 0.05
+                        if action_dirty:
+                            _m2_sync_deadline = time.monotonic()
+                        elif not _pending_m2_action_frames:
+                            _m2_sync_deadline = time.monotonic() + 0.05
                         if not _pending_m2_sync and hasattr(bpy.app, "timers"):
                             _pending_m2_sync = True
+                            interval = 0.0 if _pending_m2_action_frames else 0.05
                             if not bpy.app.timers.is_registered(_deferred_sync_mode2):
-                                bpy.app.timers.register(_deferred_sync_mode2, first_interval=0.05)
+                                bpy.app.timers.register(_deferred_sync_mode2, first_interval=interval)
 
     if not counts_changed:
         return
@@ -422,6 +485,9 @@ def register():
     mmr_bridge.install_mmr_rig_poll_guard()
     if hasattr(bpy.app, "timers") and not bpy.app.timers.is_registered(_deferred_refresh_panel_category):
         bpy.app.timers.register(_deferred_refresh_panel_category, first_interval=0.5)
+    if not bpy.app.background and hasattr(bpy.app, "timers"):
+        if not bpy.app.timers.is_registered(_deferred_seed_m2_snapshots):
+            bpy.app.timers.register(_deferred_seed_m2_snapshots, first_interval=0.05)
     if _on_depsgraph_update_post not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(_on_depsgraph_update_post)
     if _on_load_post not in bpy.app.handlers.load_post:
@@ -437,6 +503,8 @@ def unregister():
             bpy.app.timers.unregister(_deferred_auto_merge_into_mmr)
         if bpy.app.timers.is_registered(_deferred_sync_mode2):
             bpy.app.timers.unregister(_deferred_sync_mode2)
+        if bpy.app.timers.is_registered(_deferred_seed_m2_snapshots):
+            bpy.app.timers.unregister(_deferred_seed_m2_snapshots)
     if _on_depsgraph_update_post in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(_on_depsgraph_update_post)
     if _on_load_post in bpy.app.handlers.load_post:
