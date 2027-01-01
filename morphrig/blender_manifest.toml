@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 id = "morphrig"
 name = "MorphRig"
-version = "1.2.0-beta.1"
+version = "1.2.0-release"
 tagline = "3D Viewport Facial Board UI generator & MikuMikuRig companion for anime/MMD characters"
 maintainer = "RyuuRead"
 type = "add-on"

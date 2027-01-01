@@ -26,11 +26,9 @@ def _resolve_target_mesh(
     settings = getattr(context.scene, "morphrig", None)
     if settings is None:
         return None
-    if _is_valid_target_mesh(settings.target_mesh):
-        return settings.target_mesh
     active_obj = getattr(context, "active_object", None)
     if _is_valid_target_mesh(active_obj):
-        if auto_assign:
+        if auto_assign and settings.target_mesh != active_obj:
             settings.target_mesh = active_obj
         return active_obj
     if active_obj is not None and active_obj.type == "ARMATURE":
@@ -38,16 +36,18 @@ def _resolve_target_mesh(
         if stored_mesh_name:
             candidate = bpy.data.objects.get(stored_mesh_name)
             if _is_valid_target_mesh(candidate):
-                if auto_assign:
+                if auto_assign and settings.target_mesh != candidate:
                     settings.target_mesh = candidate
                 return candidate
         from .mmr_bridge import find_face_mesh_for_armature
 
         mesh_obj = find_face_mesh_for_armature(active_obj, context.scene)
         if _is_valid_target_mesh(mesh_obj):
-            if auto_assign:
+            if auto_assign and settings.target_mesh != mesh_obj:
                 settings.target_mesh = mesh_obj
             return mesh_obj
+    if _is_valid_target_mesh(settings.target_mesh):
+        return settings.target_mesh
     return None
 
 
@@ -775,7 +775,17 @@ class MORPHRIG_PT_main_panel(bpy.types.Panel):
                 icon=legacy_icon,
             )
 
-        box1.prop(settings, "target_mesh", text="Target face mesh")
+        target_row = box1.row()
+        if target_mesh is not None:
+            target_row.label(
+                text=f"Target: {target_mesh.name}",
+                icon=safe_icon("OUTLINER_OB_MESH"),
+            )
+        else:
+            target_row.label(
+                text="Target: (active object)",
+                icon=safe_icon("OUTLINER_OB_MESH"),
+            )
 
         if target_mesh is None:
             empty_row = box1.row()

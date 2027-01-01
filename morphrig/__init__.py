@@ -16,7 +16,7 @@ from bpy.props import (
 bl_info = {
     "name": "MorphRig",
     "author": "RyuuRead",
-    "version": (1, 1),
+    "version": (1, 2, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar > MikuMikuRig / MorphRig",
     "description": "3D Viewport Facial Board UI generator and MikuMikuRig companion",
