@@ -1770,6 +1770,19 @@ def test_board_mode_2_onface_and_joystick():
     p1_keys = {b["shape_key"] for b in bindings if b["bone"] == "MorphRig_OF_Preset_1"}
     assert len(p1_keys) >= 2, f"Expected compound preset_1 to drive >=2 shape keys, got {p1_keys}"
 
+    # Split-L/R-only model: compound presets must bind BOTH L & R (except unilateral Wink)
+    lr_only_slots = [
+        morphrig.semantic_mapper.map_shape_key(n)
+        for n in ("笑い2左", "笑い2右", "にこり左", "にこり右", "口角上げ左", "口角上げ右", "ウィンク", "ウィンク右")
+    ]
+    lr_presets = {p["id"]: [s.shape_key_name for s in p["slots"]] for p in rig_builder._mode2_build_compound_presets(lr_only_slots)}
+    assert {"笑い2左", "笑い2右", "にこり左", "にこり右", "口角上げ左", "口角上げ右"}.issubset(set(lr_presets["happy"])), (
+        f"Happy preset must drive both L & R on split-only models, got {lr_presets['happy']}"
+    )
+    assert ("ウィンク" in lr_presets["smug"]) != ("ウィンク右" in lr_presets["smug"]), (
+        f"Smug wink preset should stay unilateral (1 eye), got {lr_presets['smug']}"
+    )
+
     # Nose-bridge center pill icons + mouth rect lip-split line
     assert "OFCenterFurrow" in rig_arm.pose.bones["MorphRig_OF_Center_1"].custom_shape.name
     assert "OFCenterStar" in rig_arm.pose.bones["MorphRig_OF_Center_2"].custom_shape.name

@@ -2421,7 +2421,7 @@ _MODE2_COMPOUND_PRESET_RECIPES: tuple[tuple[str, str, tuple[tuple[str, tuple[str
         "blush",
         (
             ("Emotes", ("Blush", "Cheek", "Heart", "Star")),
-            ("Eyes", ("Smile", "Calm", "Wink")),
+            ("Eyes", ("Smile", "Smile 2", "Calm", "Wink")),
             ("Eyebrows", ("Sad", "Happy")),
             ("Lips", ("Smile", "Cat", "Narrow")),
         ),
@@ -2450,6 +2450,42 @@ _MODE2_COMPOUND_PRESET_RECIPES: tuple[tuple[str, str, tuple[tuple[str, tuple[str
 )
 
 
+_PRESET_UNILATERAL_LABELS = frozenset({"Wink", "Wink 2"})
+
+
+def _mode2_pick_preset_slots(
+    slots: Sequence[ControlSlot],
+    row: str,
+    labels: Sequence[str],
+) -> list[ControlSlot]:
+    for lbl in labels:
+        bilateral = next(
+            (s for s in slots if s.row == row and s.display_label == lbl and not s.side),
+            None,
+        )
+        if bilateral is not None:
+            return [bilateral]
+        first = next(
+            (s for s in slots if s.row == row and s.display_label == lbl),
+            None,
+        )
+        if first is None:
+            continue
+        if first.side in ("L", "R") and first.display_label not in _PRESET_UNILATERAL_LABELS:
+            other_side = "R" if first.side == "L" else "L"
+            partner = next(
+                (
+                    s for s in slots
+                    if s.row == row and s.display_label == first.display_label and s.side == other_side
+                ),
+                None,
+            )
+            if partner is not None:
+                return [first, partner]
+        return [first]
+    return []
+
+
 def _mode2_build_compound_presets(slots: Sequence[ControlSlot]) -> list[dict]:
     """Build 8 compound multi-shape-key quick expression presets (JP/CN/EN safe)."""
     presets = []
@@ -2460,12 +2496,15 @@ def _mode2_build_compound_presets(slots: Sequence[ControlSlot]) -> list[dict]:
         for row, labels in groups:
             if preset_id == "surprised" and row == "Lips" and has_vowel_open:
                 continue
-            slot = _mode2_pick_any_slot(slots, row, labels)
-            if slot is not None and slot.shape_key_name not in seen:
-                matched.append(slot)
-                seen.add(slot.shape_key_name)
-                if row == "Vowels":
-                    has_vowel_open = True
+            picked = _mode2_pick_preset_slots(slots, row, labels)
+            added_any = False
+            for slot in picked:
+                if slot.shape_key_name not in seen:
+                    matched.append(slot)
+                    seen.add(slot.shape_key_name)
+                    added_any = True
+            if added_any and row == "Vowels":
+                has_vowel_open = True
         presets.append({"id": preset_id, "icon": icon_type, "slots": matched})
     return presets
 
